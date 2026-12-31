@@ -38,7 +38,7 @@ export async function checkUserExists(username) {
 }
 
 export async function fetchUserInfo(username) {
-  return fetch(`${API_URL_BASE}/habits/users?username=${username}`)
+  return fetch(`${API_URL_BASE}/habits/users?username=${encodeURIComponent(username)}`)
     .then(resp => {
       if (resp.ok)
         return resp.json();
@@ -94,7 +94,7 @@ export async function verifyPassword(username, password) {
 }
 
 export async function fetchRemoteHabitsForUser(username) {
-  return fetch(`${API_URL_BASE}/habits/habits?username=${username}`)
+  return fetch(`${API_URL_BASE}/habits/habits?username=${encodeURIComponent(username)}`)
     .then(resp => {
       if (!resp.ok)
         throw new Error('error fetching habits for user');
