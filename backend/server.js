@@ -9,6 +9,28 @@ app.listen(port, () => console.log(`Server is running on port ${port}`));
 
 const cors = require('cors');
 app.use(cors({ maxAge: 7200 }));
+app.set('trust proxy', 1); // heroku's router sits in front, so req.ip comes from X-Forwarded-For
+
+const { rateLimit } = require('express-rate-limit');
+const tooManyAttempts = { message: 'Too many attempts, try again later' };
+const loginLimitByIp = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  message: tooManyAttempts
+});
+const loginLimitByUsername = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => `user:${String(req.body?.username ?? '')}`,
+  message: tooManyAttempts
+});
+const signupLimit = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 10,
+  message: tooManyAttempts
+});
 
 const uri = (!process.argv.includes('--localdb') && process.env.MONGODB_URI) ? process.env.MONGODB_URI : 'mongodb://127.0.0.1:27017/habits';
 
@@ -192,7 +214,7 @@ async function verifyUser(username, password) {
 }
 
 // verify password
-app.post('/login', async (req, res) => {
+app.post('/login', loginLimitByIp, loginLimitByUsername, async (req, res) => {
   try {
     const username = req.body.username;
     const password = req.body.password;
@@ -233,7 +255,7 @@ app.post('/logout', requireAuth, async (req, res) => {
 });
 
 // create new user
-app.post('/habits/users/', async (req, res) => {
+app.post('/habits/users/', signupLimit, async (req, res) => {
   try {
     const username = req.body.username;
     const password = req.body.password;

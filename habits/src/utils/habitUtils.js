@@ -71,7 +71,11 @@ export async function login(username, password) {
     body: JSON.stringify(bodyJson)
   }
 
-  return fetch(`${API_URL_BASE}/login`, options).then(resp => resp.ok ? resp.json() : null);
+  return fetch(`${API_URL_BASE}/login`, options).then(resp => {
+    if (resp.status === 429)
+      return { rateLimited: true };
+    return resp.ok ? resp.json() : null;
+  });
 }
 
 export async function logout() {
