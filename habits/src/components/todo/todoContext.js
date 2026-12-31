@@ -50,6 +50,8 @@ export const TodoProvider = ({ children }) => {
           setTodos(resp);
       });
     }
+    else
+      setTodos([]);
   }, [loggedInUser]);
 
   useEffect(() => {

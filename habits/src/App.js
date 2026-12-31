@@ -5,7 +5,8 @@ import './styles/light.css';
 import './styles/mobile.css';
 import MainPanel, { AppBar } from './components/mainPanel.js';
 import UsernamePrompt from './components/userPrompt.js';
-import { generateHabit } from './utils/habitUtils.js';
+import { generateHabit, logout } from './utils/habitUtils.js';
+import { clearToken } from './utils/api.js';
 import { Context } from './Context';
 import { TodoContext } from './components/todo/todoContext.js';
 
@@ -63,6 +64,7 @@ const App = () => {
   }
 
   const handleLogoutClick = () => {
+    logout().finally(clearToken);
     localStorage.setItem('habits_userid','');
     setLoggedInUser('');
     setUsernameInput('');
