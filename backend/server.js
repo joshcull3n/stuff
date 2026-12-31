@@ -8,7 +8,7 @@ const port = process.env.PORT || 3001;
 app.listen(port, () => console.log(`Server is running on port ${port}`));
 
 const cors = require('cors');
-app.use(cors());
+app.use(cors({ maxAge: 7200 }));
 app.set('trust proxy', 1); // heroku's router sits in front, so req.ip comes from X-Forwarded-For
 
 const { rateLimit } = require('express-rate-limit');
