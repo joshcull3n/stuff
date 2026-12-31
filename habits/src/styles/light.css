@@ -23,8 +23,6 @@
   --sidebar-shadow: #0000001F;
   --pin-button: url("../images/top_light.svg");
   --unpin-button: url("../images/top_selected_light.svg");
-  --archive-button: url("../images/archive_light.png");
-  --unarchive-button: url("../images/unarchive_light.png");
   --filter-button: url("../images/filter_light.png");
   --edit-button: url("../images/edit_light.png");
   --dateSelector-background: url('../images/date_light.png') no-repeat center;

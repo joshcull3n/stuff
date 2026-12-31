@@ -10,7 +10,7 @@ body {
   --sidebar-top: 15px;
   --graph-step-size: 0.2;
   --grid-width-template-columns-habits: min-content repeat(21, 1fr) auto;
-  --grid-width-template-columns-todos: 20px minmax(100px, 1fr) 0px min-content 85px min-content min-content;
+  --grid-width-template-columns-todos: 20px minmax(100px, 1fr) 0px min-content 85px min-content;
   --date-selector-width: 30px;
   /* --date-selector-border-color: var(--main-font-color-high-alpha); */
   --date-selector-border-color: #00000000;
@@ -1016,16 +1016,6 @@ input[type="checkbox"]:checked:hover {
 #unpinButton {
   content: var(--unpin-button);
   width: 15px;
-}
-
-#archiveButton {
-  content: var(--archive-button);
-  width: 18px;
-}
-
-#unarchiveButton {
-  content: var(--unarchive-button);
-  width: 20px;
 }
 
 .todoButton {
