@@ -1,6 +1,7 @@
 import { Context } from '../Context.js';
 import { useContext, useEffect, useRef, useState } from 'react';
-import { checkUserExists, fetchUserInfo, verifyPassword } from '../utils/habitUtils.js';
+import { createUser, fetchUserInfo, login } from '../utils/habitUtils.js';
+import { setToken } from '../utils/api.js';
 
 const InitialEnterUsername = ({usernameInput, inputRef, handleUsernameInputEnter, handleUsernameInputChange}) => {
   return (
@@ -40,15 +41,12 @@ const CreateUserPrompt = ({usernameAttempt, inputRef, usernameInput, handleUsern
           onKeyDown={handlePasswordInputEnter}
           onChange={handlePasswordInputChange}/>
         </div>
-        <div style={{fontSize:'0.45rem', textAlign: 'center', padding: '2px 5px 0px', fontFamily:'monospace'}}>
-        leave password blank to continue without setting a password.
-        </div>
       </div>
     </div>
   )
 }
 
-const EnterPasswordPrompt = ({usernameAttempt, inputRef, usernameInput, handleUsernameInputEnter, handleUsernameInputChange, passwordInput, handlePasswordInputEnter, handlePasswordInputChange, loginFailed}) => {
+const EnterPasswordPrompt = ({usernameAttempt, passwordProtected, inputRef, usernameInput, handleUsernameInputEnter, handleUsernameInputChange, passwordInput, handlePasswordInputEnter, handlePasswordInputChange, loginFailed}) => {
   const FailedMsg = ({message}) => <div style={{padding: '5px 0',fontSize: '0.55rem', opacity:0.9, textAlign: 'center', fontFamily:'monospace'}}>{message}</div>;
 
   var failMessage = '';
@@ -59,7 +57,9 @@ const EnterPasswordPrompt = ({usernameAttempt, inputRef, usernameInput, handleUs
     <div>
     <div id="habitListContainer" style={{padding:'15px 10px 0'}}>
       <div style={{opacity:0.9, textAlign: 'center', fontFamily:'monospace'}}>
-        user {usernameAttempt} requires a password. enter it below.
+        {passwordProtected
+          ? `user ${usernameAttempt} requires a password. enter it below.`
+          : `user ${usernameAttempt} needs a password now. set one below.`}
       </div>
       <div style={{ padding:'1rem 0px 0rem', fontFamily:'monospace'}}>
         <div style={{display: 'inline-flex'}}>
@@ -86,24 +86,28 @@ const UsernamePrompt = () => {
     const inputRef = useRef(null);
     const [usernameAttempt, setUsernameAttempt] = useState('');
     const [usernameInput, setUsernameInput] = useState('');
+    const [passwordProtected, setPasswordProtected] = useState(true);
 
     useEffect(() => {
       inputRef.current.focus();
     }, [newUser, askForPassword]);
 
   function loginOrPromptCreateUser(username) {
-    checkUserExists(username).then(resp => {
-      if (!resp)
+    fetchUserInfo(username).then(user => {
+      if (!user)
         setNewUser(true);
       else {
-        fetchUserInfo(username).then(user => {
-          if (user.password_protected)
-            setAskForPassword(true);
-          else
-            setLoggedInUser(username);
-        });
+        setPasswordProtected(user.password_protected);
+        setAskForPassword(true);
       }
     })
+  }
+
+  function startSession(session) {
+    setToken(session.token);
+    setPasswordInput('');
+    setLoginFailed(false);
+    setLoggedInUser(session.username);
   }
 
   const handleUsernameInputChange = (e) => {
@@ -138,14 +142,11 @@ const UsernamePrompt = () => {
       setNewUser(false);
       setAskForPassword(false);
     }
-    else if (e.key === 'Enter') {
-      setPasswordInput(e.target.value);
+    else if (e.key === 'Enter' && e.target.value) {
       if (askForPassword) {
-        verifyPassword(usernameInput, passwordInput).then(success => {
-          if (success) {
-            setLoggedInUser(usernameInput);
-            setLoginFailed(false);
-          }
+        login(usernameInput, e.target.value).then(session => {
+          if (session)
+            startSession(session);
           else {
             setPasswordInput('');
             setLoginFailed(true);
@@ -153,7 +154,7 @@ const UsernamePrompt = () => {
         });
       }
       else {
-        setLoggedInUser(usernameInput);
+        createUser(usernameInput, e.target.value).then(startSession);
       }
     }
   }
@@ -162,7 +163,7 @@ const UsernamePrompt = () => {
     return <CreateUserPrompt inputRef={inputRef} newUser={newUser} usernameAttempt={usernameAttempt} usernameInput={usernameInput} handleUsernameInputEnter={handleUsernameInputEnter} handleUsernameInputChange={handleUsernameInputChange} passwordInput={passwordInput} handlePasswordInputEnter={handlePasswordInputEnter} handlePasswordInputChange={handlePasswordInputChange} />
   }
   else if (askForPassword) {
-    return <EnterPasswordPrompt usernameAttempt={usernameAttempt} inputRef={inputRef} usernameInput={usernameInput} handleUsernameInputEnter={handleUsernameInputEnter} handleUsernameInputChange={handleUsernameInputChange} passwordInput={passwordInput} handlePasswordInputEnter={handlePasswordInputEnter} handlePasswordInputChange={handlePasswordInputChange} askForPassword={askForPassword} loginFailed={loginFailed}/>
+    return <EnterPasswordPrompt usernameAttempt={usernameAttempt} passwordProtected={passwordProtected} inputRef={inputRef} usernameInput={usernameInput} handleUsernameInputEnter={handleUsernameInputEnter} handleUsernameInputChange={handleUsernameInputChange} passwordInput={passwordInput} handlePasswordInputEnter={handlePasswordInputEnter} handlePasswordInputChange={handlePasswordInputChange} askForPassword={askForPassword} loginFailed={loginFailed}/>
   }
   else {
     return <InitialEnterUsername 

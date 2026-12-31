@@ -1,6 +1,7 @@
 // START SERVER
 const express = require('express');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const saltRounds = 10;
 const app = express();
 const port = process.env.PORT || 3001;
@@ -35,6 +36,55 @@ const User = mongoose.model('User', userSchema);
 User.init().then(() => {
   console.log('User indexes created');
 });
+
+const SESSION_TTL_MS = 180 * 24 * 60 * 60 * 1000;
+const SESSION_REFRESH_MS = 24 * 60 * 60 * 1000;
+
+const sessionSchema = new mongoose.Schema({
+  token_hash: { type: String, required: true, unique: true },
+  username: { type: String, required: true },
+  created_date: { type: Number, required: true },
+  expires_at: { type: Date, required: true, expires: 0 }
+});
+
+const Session = mongoose.model('Session', sessionSchema);
+Session.init().then(() => {
+  console.log('Session indexes created');
+});
+
+const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+
+async function createSession(username) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  await Session.create({
+    token_hash: hashToken(token),
+    username,
+    created_date: Date.now(),
+    expires_at: new Date(Date.now() + SESSION_TTL_MS)
+  });
+  return token;
+}
+
+async function requireAuth(req, res, next) {
+  try {
+    const match = /^Bearer (.+)$/.exec(req.get('Authorization') || '');
+    const session = match && await Session.findOne({ token_hash: hashToken(match[1]) });
+    if (!session || session.expires_at < new Date())
+      return res.status(401).json({ message: 'Not logged in' });
+    if (session.expires_at - Date.now() < SESSION_TTL_MS - SESSION_REFRESH_MS) {
+      session.expires_at = new Date(Date.now() + SESSION_TTL_MS);
+      await session.save();
+    }
+    req.username = session.username;
+    req.sessionId = session._id;
+    next();
+  }
+  catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+}
+
+const validPassword = (password) => typeof password === 'string' && password.length > 0;
 
 const habitSchema = new mongoose.Schema({
   owner_username : { type : String, required : true },
@@ -149,10 +199,18 @@ app.post('/login', async (req, res) => {
     const user = await User.findOne({ username: username });
     if (!user)
       return res.status(404).json({ message : 'User not found' })
+    if (!validPassword(password))
+      return res.status(400).json({ message: 'Password required' });
+    if (!user.password_hash) {
+      user.password_hash = await user.hashPassword(password);
+      user.updated_date = Date.now();
+      await user.save();
+      console.log('password set for:', username);
+    }
     const verified = await verifyUser(username, password);
     if (verified) {
       console.log('user login success:', username);
-      return res.status(200).json({ message: 'login successful'})
+      return res.status(200).json({ username, token: await createSession(username) });
     }
     else {
       console.log('user login failed:', username);
@@ -164,22 +222,37 @@ app.post('/login', async (req, res) => {
   }
 });
 
+app.post('/logout', requireAuth, async (req, res) => {
+  try {
+    await Session.deleteOne({ _id: req.sessionId });
+    res.json({ message: 'logged out' });
+  }
+  catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
 // create new user
 app.post('/habits/users/', async (req, res) => {
   try {
     const username = req.body.username;
     const password = req.body.password;
+    if (typeof username !== 'string' || !username.trim())
+      return res.status(400).json({ message: 'Username required' });
+    if (!validPassword(password))
+      return res.status(400).json({ message: 'Password required' });
+    if (await User.exists({ username }))
+      return res.status(409).json({ message: 'Username taken' });
     const date = new Date().getTime();
     const user = new User({ 
       username: username, 
       created_date: date, 
       updated_date: date 
     });
-    if (password)
-      user.password_hash = await user.hashPassword(password)
+    user.password_hash = await user.hashPassword(password);
     await user.save();
     console.log('user created:', username);
-    res.status(201).json(user.username);
+    res.status(201).json({ username, token: await createSession(username) });
   }
   catch (error) {
     res.status(500).json({ message: error.message });
@@ -209,12 +282,9 @@ app.get('/habits/users/', async (req, res) => {
 
 // HABITS URLS
 // get all habits for user
-app.get('/habits/habits/', async (req, res) => {
+app.get('/habits/habits/', requireAuth, async (req, res) => {
   try {
-    const username = req.query.username;
-    const user = await User.findOne({ username: username });
-    if (!user)
-      return res.status(404).json({ message : 'User not found' })
+    const username = req.username;
     const user_habits = await Habit.find({ owner_username: username });
     res.json(user_habits);
   }
@@ -224,16 +294,11 @@ app.get('/habits/habits/', async (req, res) => {
 });
 
 // create new habit for user
-app.post('/habits/habits/', async (req, res) => {
+app.post('/habits/habits/', requireAuth, async (req, res) => {
   try {
-    const username = req.body.username;
+    const username = req.username;
     const newHabitTitle = req.body.title;
     const date = new Date().getTime();
-
-    // check user exists
-    const user = await User.findOne({ username: username });
-    if (!user)
-      return res.status(404).json({ message: 'User not found'});
 
     const newHabit = new Habit({ 
       owner_username: username, 
@@ -252,7 +317,7 @@ app.post('/habits/habits/', async (req, res) => {
 });
 
 // update habit dates
-app.patch('/habits/habits/', async (req, res) => {
+app.patch('/habits/habits/', requireAuth, async (req, res) => {
   try {
     const habitId = req.body.id;
     const newDates = req.body.dates;
@@ -268,7 +333,7 @@ app.patch('/habits/habits/', async (req, res) => {
         return res.status(400).json('Invalid date in date array');
     };
     
-    const updatedHabit = await Habit.findByIdAndUpdate(habitId, { 
+    const updatedHabit = await Habit.findOneAndUpdate({ _id: habitId, owner_username: req.username }, { 
       $set: { doneDates: newDates , updated_date: updated_date },
       $inc: { __v: 1 }
     }, { new: true });
@@ -282,14 +347,12 @@ app.patch('/habits/habits/', async (req, res) => {
   }
 });
 
-app.put('/habits/habits', async (req, res) => {
+app.put('/habits/habits', requireAuth, async (req, res) => {
   try {
-    const username = req.body.username;
+    const username = req.username;
     const newHabits = req.body.habits;
-    
-    const user = await User.findOne({ username: username });
-    if (!user)
-      return res.status(404).json({ message : 'User not found' });
+    if (!Array.isArray(newHabits))
+      return res.status(400).json({ message: 'Habits must be an array' });
     const existingHabits = await Habit.find({ owner_username: username });
 
     // delete habits not in the new set
@@ -348,10 +411,10 @@ app.put('/habits/habits', async (req, res) => {
 });
 
 // delete habit
-app.delete('/habits/habits/', async (req, res) => {
+app.delete('/habits/habits/', requireAuth, async (req, res) => {
   try {
     const habitId = req.query.id;
-    const result = await Habit.findByIdAndDelete(habitId);
+    const result = await Habit.findOneAndDelete({ _id: habitId, owner_username: req.username });
 
     if (result)
       res.json(`Habit ${habitId} was deleted`);
@@ -365,14 +428,13 @@ app.delete('/habits/habits/', async (req, res) => {
 
 // TODOS URLS
 // get all todos for user
-app.get('/todos/', async (req, res) => {
-  if (req.query.username === undefined)
+app.get('/todos/', (req, res, next) => {
+  if (req.query.username === undefined && !req.get('Authorization'))
     return res.status(200).json('I\'m up wyd');
+  next();
+}, requireAuth, async (req, res) => {
   try {
-    const username = req.query.username;
-    const user = await User.findOne({ username: username });
-    if (!user)
-      return res.status(404).json({ message : 'User not found' })
+    const username = req.username;
     const user_todos = await Todo.find({ username: username });
     res.json(user_todos);
   }
@@ -382,15 +444,10 @@ app.get('/todos/', async (req, res) => {
 });
 
 // create new todo for user
-app.post('/todos/', async (req, res) => {
+app.post('/todos/', requireAuth, async (req, res) => {
   try {
-    const username = req.body.username;
+    const username = req.username;
     const todoBody = req.body.todo;
-
-    // check user exists
-    const user = await User.findOne({ username: username });
-    if (!user)
-      return res.status(404).json({ message: 'User not found'});
 
     const repeat = cleanRepeat(todoBody.repeat);
     if (repeat === INVALID)
@@ -421,7 +478,7 @@ app.post('/todos/', async (req, res) => {
 });
 
 // update todo
-app.patch('/todos/', async (req, res) => {
+app.patch('/todos/', requireAuth, async (req, res) => {
   try {
     const date = new Date().getTime();
     const todoId = req.body._id;
@@ -459,7 +516,7 @@ app.patch('/todos/', async (req, res) => {
       Object.entries(updateData).filter(([_, value]) => value !== undefined)
     );
     
-    const updatedTodo = await Todo.findByIdAndUpdate(todoId, { $set: cleanUpdateData, $inc: { __v: 1 } }, { new: true });
+    const updatedTodo = await Todo.findOneAndUpdate({ _id: todoId, username: req.username }, { $set: cleanUpdateData, $inc: { __v: 1 } }, { new: true });
     if (!updatedTodo)
       return res.status(404).json({ message: 'Todo not found' });
 
@@ -471,10 +528,10 @@ app.patch('/todos/', async (req, res) => {
 });
 
 // delete todo
-app.delete('/todos/', async (req, res) => {
+app.delete('/todos/', requireAuth, async (req, res) => {
   try {
     const todoId = req.body.id;
-    const result = await Todo.findByIdAndDelete(todoId);
+    const result = await Todo.findOneAndDelete({ _id: todoId, username: req.username });
 
     if (result)
       res.json(`Todo ${todoId} was deleted`);

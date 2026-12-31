@@ -1,4 +1,4 @@
-const API_URL_BASE = process.env.REACT_APP_API_URL_BASE || ''; // https://api.joshcullen.co
+import { API_URL_BASE, apiFetch } from './api.js';
 
 export function generateHabit(id, body, dates) {
   const habitObject = {
@@ -24,17 +24,6 @@ function debounce(func, wait) {
         }, wait);
       });
   };
-}
-
-export async function checkUserExists(username) {
-  if (username) {
-    return fetchUserInfo(username).then(resp => {
-      if (!resp)
-        return false
-      else
-        return true;
-    })
-  }
 }
 
 export async function fetchUserInfo(username) {
@@ -66,14 +55,11 @@ export async function createUser(username, password) {
     .then(resp => {
       if (!resp.ok)
         throw new Error('could not create user');
-      else
-        return resp.json();
-    })
-    .catch(error => { throw error })
-    .then(() => { fetchRemoteHabitsForUser(username); })
+      return resp.json();
+    });
 }
 
-export async function verifyPassword(username, password) {
+export async function login(username, password) {
   const bodyJson = {
     "username" : username,
     "password" : password
@@ -85,16 +71,15 @@ export async function verifyPassword(username, password) {
     body: JSON.stringify(bodyJson)
   }
 
-  return fetch(`${API_URL_BASE}/login`, options).then(resp => {
-    if (resp.ok)
-      return true
-    else
-      return false
-  })
+  return fetch(`${API_URL_BASE}/login`, options).then(resp => resp.ok ? resp.json() : null);
+}
+
+export async function logout() {
+  return apiFetch('/logout', { method: 'POST' }).catch(() => {});
 }
 
 export async function fetchRemoteHabitsForUser(username) {
-  return fetch(`${API_URL_BASE}/habits/habits?username=${encodeURIComponent(username)}`)
+  return apiFetch(`/habits/habits?username=${encodeURIComponent(username)}`)
     .then(resp => {
       if (!resp.ok)
         throw new Error('error fetching habits for user');
@@ -103,8 +88,8 @@ export async function fetchRemoteHabitsForUser(username) {
     .catch(error => { throw error });
 }
 
-const debouncedPutHabits = debounce(async (url, options) => {
-  return fetch(url, options)
+const debouncedPutHabits = debounce(async (path, options) => {
+  return apiFetch(path, options)
     .then(resp => {
       if (!resp.ok)
         throw new Error('error writing habits for user');
@@ -132,5 +117,5 @@ export async function pushHabitsForUser(username, habits) {
     body: JSON.stringify(bodyJson)
   }
 
-  return debouncedPutHabits(`${API_URL_BASE}/habits/habits`, options);
+  return debouncedPutHabits('/habits/habits', options);
 }

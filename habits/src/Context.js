@@ -1,6 +1,7 @@
 import React, {useEffect, useState, useRef} from 'react';
 import { detectDevice } from './App';
-import { fetchRemoteHabitsForUser, pushHabitsForUser, fetchUserInfo, createUser } from './utils/habitUtils';
+import { fetchRemoteHabitsForUser, pushHabitsForUser } from './utils/habitUtils';
+import { getToken, SESSION_EXPIRED_EVENT } from './utils/api';
 
 const mobile = detectDevice();
 
@@ -14,7 +15,7 @@ export const ContextProvider = ({ children }) => {
   const lightModeStorage = localStorage.getItem('habits_lightMode');
 
   // user
-  const [loggedInUser, setLoggedInUser] = useState(localStorage.getItem('habits_userid'));
+  const [loggedInUser, setLoggedInUser] = useState(getToken() ? localStorage.getItem('habits_userid') : '');
   const [usernameInput, setUsernameInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [newUser, setNewUser] = useState(false);
@@ -74,31 +75,24 @@ export const ContextProvider = ({ children }) => {
     }
   }
 
-  function fetchUserInfoAndCreateIfNotExist(username, password) {
-    if (username) {
-      fetchUserInfo(username).then(resp => {
-        if (!resp && !password)
-          createUser(username).then(() => { setLoggedInUser(username); });
-        else if (!resp && password)
-          createUser(username, password).then(() => { setLoggedInUser(username); })
-        else {
-          if (resp.password_protected)
-            setAskForPassword(true)
-          else
-            fetchAndSetHabitsForCurrentUser();
-        }
-      })
-    }
-  }
-
   useEffect(() => {
-    // check if user already exists
     if (loggedInUser) {
-      fetchUserInfoAndCreateIfNotExist(loggedInUser, passwordInput);
       localStorage.setItem('habits_userid', loggedInUser);
       fetchAndSetHabitsForCurrentUser();
     }
   }, [loggedInUser]);
+
+  useEffect(() => {
+    const handleExpired = () => {
+      setLoggedInUser('');
+      setHabits([]);
+      setPasswordInput('');
+      setAskForPassword(false);
+      setNewUser(false);
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, handleExpired);
+  }, []);
   
   const [updateRemote, setUpdateRemote] = useState(false);
   useEffect(() => {

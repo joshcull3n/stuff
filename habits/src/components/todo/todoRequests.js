@@ -1,7 +1,7 @@
-const API_URL_BASE = process.env.REACT_APP_API_URL_BASE || ''; // https://api.joshcullen.co
+import { apiFetch } from '../../utils/api.js';
 
 export async function fetchRemoteTodosForUser(username) {      
-  return fetch(`${API_URL_BASE}/todos?username=${encodeURIComponent(username)}`)
+  return apiFetch(`/todos?username=${encodeURIComponent(username)}`)
     .then(resp => {
       if (!resp.ok)
         throw new Error('error fetching todos for user');
@@ -20,7 +20,7 @@ export async function postNewTodo(username, todo) {
     headers: { 'Content-Type' : 'application/json' },
     body: JSON.stringify(bodyJson)
   }
-  return fetch(`${API_URL_BASE}/todos/`, options)
+  return apiFetch('/todos/', options)
     .then(resp => {
       if (!resp.ok)
         throw new Error('error adding todo');
@@ -36,7 +36,7 @@ export async function deleteTodoReq(todoId) {
     headers: { 'Content-Type' : 'application/json' },
     body: JSON.stringify(bodyJson)
   }
-  return fetch(`${API_URL_BASE}/todos/`, options)
+  return apiFetch('/todos/', options)
     .then(resp => {
       if (!resp.ok)
         throw new Error('error deleting todo');
@@ -51,7 +51,7 @@ export async function updateTodo(todo) {
     headers: { 'Content-Type' : 'application/json' },
     body: JSON.stringify(todo)
   }
-  return fetch(`${API_URL_BASE}/todos/`, options)
+  return apiFetch('/todos/', options)
     .then(resp => {
       if (!resp.ok)
         throw new Error('error updating todo');
