@@ -1,13 +1,5 @@
 import { useEffect, useState } from 'react';
 
-/*
-  Repeating todos come back at the start of the next "window".
-  A repeat is { every, unit, start }: windows are `every` `unit`s long, counted from `start`
-  (local midnight of the day the repeat was set). Completing a todo hides it until the window
-  after the one it was completed in begins, so finishing a weekly todo on day 6 brings it back
-  on day 8, and a todo that's never finished just stays on the list instead of piling up.
-*/
-
 export const REPEAT_UNITS = ['days', 'weeks', 'months'];
 
 export function startOfDay(ms = Date.now()) {
@@ -16,9 +8,7 @@ export function startOfDay(ms = Date.now()) {
   return d.getTime();
 }
 
-// start of window number `n` (window 0 begins at repeat.start). uses calendar maths so
-// daylight-saving changes don't drift it, and clamps month-ends (a repeat set on the 31st
-// lands on the 30th/28th in shorter months).
+// calendar maths so DST doesn't drift it; month-ends clamp (31st -> 30th/28th)
 function windowStart(repeat, n) {
   const start = new Date(repeat.start);
   const steps = n * repeat.every;
@@ -34,11 +24,9 @@ function windowStart(repeat, n) {
   return d.getTime();
 }
 
-// when a repeating todo completed at `completedAt` should come back
 export function nextReappearDate(repeat, completedAt = Date.now()) {
   if (completedAt < repeat.start)
     return windowStart(repeat, 1);
-  // estimate which window we're in, then correct for month lengths / DST
   const approxDays = { days: 1, weeks: 7, months: 30.44 }[repeat.unit] * repeat.every;
   let n = Math.max(0, Math.floor((completedAt - repeat.start) / (approxDays * 86400000)));
   while (n > 0 && windowStart(repeat, n) > completedAt)
@@ -78,9 +66,6 @@ const PRESETS = [
   { label: 'monthly', unit: 'months' },
 ];
 
-// inline row for choosing how often a todo repeats; shown in place of the options/actions row.
-// daily / weekly / monthly pick the unit and the number sets how many (weekly + 2 = every 2 weeks).
-// onSave gets { every, unit }, or null to stop repeating.
 export const RepeatPicker = ({ value, onSave, onCancel }) => {
   const [every, setEvery] = useState(value?.every || 1);
   const [unit, setUnit] = useState(value?.unit || 'weeks');

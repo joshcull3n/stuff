@@ -485,7 +485,6 @@ input[type="checkbox"]:checked:hover {
   background-color: var(--todo-expanded-bg);
 }
 
-/* in-place title editor: looks like the title, with a faint outline to show it's editable */
 .todoRow > .todoTitleInput {
   display: block;
   width: 100%;
@@ -511,14 +510,10 @@ input[type="checkbox"]:checked:hover {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  /* line up with the title column: row margin + row padding + checkbox column + grid gap */
   padding: 0 15px 8px calc(5px + 10px + 20px + 0.5em);
   font-size: 0.8em;
 }
 
-/* priority bar: a straight strip down the left edge, inset a little top and
-   bottom so stacked priority rows read as separate bars rather than one
-   bracket bending round each row's rounded corners */
 .todoRowContainer.priority {
   position: relative;
 }
@@ -553,7 +548,6 @@ input[type="checkbox"]:checked:hover {
   font-weight: bold;
 }
 
-/* an open row shows its whole title instead of truncating it */
 .todoRowContainer.isOpen .todoRow {
   align-items: start;
 }
@@ -584,7 +578,6 @@ input[type="checkbox"]:checked:hover {
   caret-color: var(--main-font-color-high-alpha);
 }
 
-/* the shared med-alpha grey is too faint on the light theme's pink */
 .lightMode .todoDescription,
 .lightMode .todoDetailsLink {
   color: #000000c0;
@@ -638,7 +631,6 @@ input[type="checkbox"]:checked:hover {
   opacity: 1;
 }
 
-/* bigger tap targets on phones */
 .mobile .todoEditButton {
   font-size: small;
   padding: 6px 16px;
@@ -885,18 +877,14 @@ input[type="checkbox"]:checked:hover {
   justify-content: center;
 }
 
-/* gap between the add-a-todo box and its + button (used to come from the old list dropdown between them) */
 #todoInput #inputBtn {
   margin-left: 6px;
 }
 
-/* the placeholder matches the small text of the list chips and options below it;
-   what you type stays at the input's normal size */
 #todoInput > input::placeholder {
   font-size: x-small;
 }
 
-/* on phones the chips and options are bigger, so the placeholder follows */
 .mobile #todoInput > input::placeholder {
   font-size: small;
 }
@@ -942,7 +930,6 @@ input[type="checkbox"]:checked:hover {
   border-color: var(--main-font-color);
 }
 
-/* options row under "add a todo" */
 .newTodoOptions {
   display: flex;
   flex-wrap: wrap;
@@ -957,11 +944,9 @@ input[type="checkbox"]:checked:hover {
   padding: 8px 10px 2px;
 }
 
-/* priority toggle: when on it becomes a chip filled with the theme accent,
-   with the text in the page background colour */
 .priorityToggle {
   padding: 1px 6px;
-  margin: -1px -6px; /* keeps the word lined up with the other options */
+  margin: -1px -6px;
   border-radius: 3px;
   -webkit-transition: opacity 0.1s ease-in-out, color 0.1s ease-in-out, background-color 0.1s ease-in-out;
   transition: opacity 0.1s ease-in-out, color 0.1s ease-in-out, background-color 0.1s ease-in-out;
@@ -973,7 +958,6 @@ input[type="checkbox"]:checked:hover {
   opacity: 1;
 }
 
-/* inline repeat picker */
 .repeatPicker {
   display: flex;
   flex-wrap: wrap;
@@ -1120,21 +1104,16 @@ input[type="date"]:selected{
   padding: 0 1px;
 }
 
-/* list chips: one sideways-scrolling row with the scrollbar hidden.
-   edges fade where there's more to see; on devices with a mouse, arrows appear on hover */
 .listChips {
   display: flex;
   align-items: center;
-  /* no top padding: the add box's bottom margin already spaces it, so this evens out the gaps above and below */
   padding: 0 0 4px;
 }
 
-/* in light mode the row sits inside the pink panel, so keep it off the panel's top edge */
 .lightMode .listChips {
   padding-top: 4px;
 }
 
-/* "new list" and the pipe after it never scroll */
 .listChipFixed {
   flex: none;
   display: flex;
@@ -1146,7 +1125,7 @@ input[type="date"]:selected{
 .listChipDivider {
   width: 1px;
   height: 14px;
-  margin-left: 2px; /* with the 4px gap that's 6px on the left, matching the scrolling row's 6px padding on the right */
+  margin-left: 2px;
   background-color: var(--main-font-color);
   opacity: 0.35;
 }
@@ -1155,7 +1134,6 @@ input[type="date"]:selected{
   height: 18px;
 }
 
-/* just the lists: this part scrolls, with fades and arrows at its own edges */
 .listChipScroller {
   position: relative;
   flex: 1;
@@ -1202,7 +1180,6 @@ input[type="date"]:selected{
   opacity: 1;
 }
 
-/* "new list" is outlined so it reads as a button rather than a list */
 .listChip.newListChip {
   padding: 1px 7px;
   border: 1px solid var(--main-font-color-high-alpha);
@@ -1261,7 +1238,6 @@ input[type="date"]:selected{
   padding: 3px 9px;
 }
 
-/* a new list with no todos yet: a dashed outline instead of a fill, since it goes away if left empty */
 .listChip.pending,
 .listChip.pending.on {
   color: inherit;
@@ -1275,7 +1251,6 @@ input[type="date"]:selected{
   padding: 3px 9px;
 }
 
-/* lists with nothing open sit at the end, dimmer */
 .listChip.inactive {
   opacity: 0.3;
 }
@@ -1290,14 +1265,13 @@ input[type="date"]:selected{
   background-color: var(--main-font-color);
 }
 
-/* bigger tap targets on phones */
 .mobile .listChip {
   font-size: small;
   padding: 4px 10px;
 }
 
 .listChipCount {
-  color: inherit; /* beats the global span colour, so it shows on the filled chip */
+  color: inherit;
   margin-left: 5px;
   opacity: 0.6;
 }
@@ -1321,7 +1295,6 @@ input[type="date"]:selected{
   transition: opacity 0.15s ease-in-out;
 }
 
-/* a solid backing so the faded chip underneath doesn't show through the arrow */
 .listChipArrow.left { left: 0; background: linear-gradient(to right, var(--main-bg-color) 60%, transparent); text-align: left; padding-left: 4px; }
 .listChipArrow.right { right: 0; background: linear-gradient(to left, var(--main-bg-color) 60%, transparent); text-align: right; padding-right: 4px; }
 

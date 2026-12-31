@@ -65,8 +65,6 @@ const todoSchema = new mongoose.Schema({
   snooze_date: Number, // NOTE: snooze_date is actually the date the item was PINNED
   order: Number,
   priority: { type: Boolean, default: false },
-  // repeating todos come back at the start of the next window: windows are `every` `unit`s long,
-  // counted from `start` (local midnight of the day the repeat was set)
   repeat: {
     type: new mongoose.Schema({
       every: { type: Number, required: true },
@@ -75,8 +73,8 @@ const todoSchema = new mongoose.Schema({
     }, { _id: false }),
     default: null
   },
-  reappear_date: Number, // when a completed repeating todo goes back on the list
-  completion_log: { type: [Number], default: [] } // every time the todo was completed (ms)
+  reappear_date: Number,
+  completion_log: { type: [Number], default: [] }
 });
 
 const Todo = mongoose.model('Todo', todoSchema);
@@ -84,8 +82,7 @@ Todo.init().then(() => {
   console.log('Todo indexes created');
 })
 
-// validation for the optional todo fields. each returns undefined when the field wasn't sent,
-// INVALID when it's malformed, or the cleaned value.
+// clean* validators return undefined if absent, INVALID if malformed, otherwise the cleaned value
 const INVALID = Symbol('invalid');
 
 function cleanRepeat(repeat) {

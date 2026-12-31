@@ -10,7 +10,7 @@
   --calendar-font: monospace;
   --textbox-bg: rgba(151, 151, 151, 0.05);
   --textbox-placeholder-color: rgba(0, 0, 0, 0.7);
-  --priority-color: var(--main-font-color); /* priority uses the theme accent */
+  --priority-color: var(--main-font-color);
   --todo-expanded-bg: #0000000a;
   --delete-button: url("../images/delete_black.png");
   --delete-button-inverse: url("../images/delete_pink.png");

@@ -160,10 +160,8 @@ const BaseButtonElement = ({text, type, onclick}) => {
   return ( <div className="todoBtn">{text}</div>)
 }
 
-// matches http(s) urls and bare www. addresses inside free text
 const URL_IN_TEXT = /(https?:\/\/[^\s<]+|www\.[^\s<]+)/gi;
 
-// turn a matched url into a safe http(s) href, or null if it isn't a valid web link
 function toHref(match) {
   try {
     const url = new URL(/^www\./i.test(match) ? `https://${match}` : match);
@@ -173,12 +171,10 @@ function toHref(match) {
   }
 }
 
-// render text with any valid urls in it as clickable links
 function linkify(text) {
   const parts = [];
   let last = 0;
   for (const m of text.matchAll(URL_IN_TEXT)) {
-    // leave trailing punctuation like "see example.com." or "(www.x.com)" out of the link
     const raw = m[0].replace(/[.,;:!?'")\]]+$/, '');
     const href = toHref(raw);
     if (!href)
@@ -195,12 +191,6 @@ function linkify(text) {
   return parts;
 }
 
-// while `active`, a click anywhere outside the editor (elements marked data-todo-editor,
-// i.e. the text field and its save/cancel buttons) calls onAway. clicks whose press started
-// inside the editor (e.g. selecting text and releasing outside) are ignored, and it listens for
-// taps rather than touches so scrolling on a phone doesn't save.
-// onAway runs just after the click has been handled: saving first would re-render the list and
-// swap out the clicked element (TodoRow's buttons are inline components), swallowing the click.
 function useClickAway(active, onAway) {
   const onAwayRef = useRef(onAway);
   onAwayRef.current = onAway;
@@ -213,7 +203,8 @@ function useClickAway(active, onAway) {
     const handlePointerDown = (e) => { pressStartedInside = Boolean(isInside(e.target)); };
     const handleClick = (e) => {
       if (!pressStartedInside && !isInside(e.target)) {
-        const save = onAwayRef.current; // the version holding the current draft
+        const save = onAwayRef.current;
+        // deferred: saving re-renders and swaps out the clicked element, swallowing the click
         setTimeout(save, 0);
       }
       pressStartedInside = false;
@@ -227,15 +218,12 @@ function useClickAway(active, onAway) {
   }, [active]);
 }
 
-// expanded panel shown under a todo row when its title is clicked.
-// defined at the top level (not inside TodoRow) so its inputs keep focus across re-renders.
-// the title itself is edited in place in the row (see TodoRow); this panel only shows its save/cancel buttons
+// top level, not inside TodoRow, so its inputs keep focus across re-renders
 const TodoDetails = ({ todo, editingTitle, onEditTitle, onSaveTitleEdit, onCancelTitleEdit, onSaveDescription, onTogglePriority, onSetRepeat, onDuplicate, onDelete }) => {
   const [editingDetails, setEditingDetails] = useState(false);
   const [draft, setDraft] = useState('');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [showRepeatPicker, setShowRepeatPicker] = useState(false);
-  // the repeat button doubles as the label for the current schedule
   const repeatLabel = todo.repeat
     ? `↻ ${describeRepeat(todo.repeat)}${todo.status === 'complete' && todo.reappear_date ? ` · back ${formatDay(todo.reappear_date)}` : ''}`
     : 'repeat';
@@ -243,7 +231,6 @@ const TodoDetails = ({ todo, editingTitle, onEditTitle, onSaveTitleEdit, onCance
   const completionLog = todo.completion_log || [];
   const detailsRef = useRef(null);
 
-  // grow the description box with its content
   useEffect(() => {
     const el = detailsRef.current;
     if (editingDetails && el) {
@@ -252,7 +239,6 @@ const TodoDetails = ({ todo, editingTitle, onEditTitle, onSaveTitleEdit, onCance
     }
   }, [editingDetails, draft]);
 
-  // put the cursor at the end of an existing description when it opens
   useEffect(() => {
     const el = detailsRef.current;
     if (editingDetails && el)
@@ -369,17 +355,15 @@ const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, show
     selectList
   } = useContext(TodoContext);
   const expanded = expandedTodoId === todo._id;
-  const [titleDraft, setTitleDraft] = useState(null); // non-null while the title is being edited in place
+  const [titleDraft, setTitleDraft] = useState(null);
   const titleInputRef = useRef(null);
   const editingTitle = expanded && titleDraft !== null;
 
-  // closing the row abandons an unsaved title edit
   useEffect(() => {
     if (!expanded)
       setTitleDraft(null);
   }, [expanded]);
 
-  // grow the title field with its content
   useEffect(() => {
     const el = titleInputRef.current;
     if (el) {
@@ -388,7 +372,6 @@ const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, show
     }
   }, [titleDraft]);
 
-  // put the cursor at the end of the title when editing starts
   useEffect(() => {
     const el = titleInputRef.current;
     if (editingTitle && el)
@@ -404,8 +387,6 @@ const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, show
   const UnarchiveBtn = () => <BaseButtonElement text="unarc" type="unarc" onclick={() => changeStatus(todo, 'incomplete')}/> 
   const CategoryBtn = () => <BaseButtonElement text={todo.category} type="category" onclick={() => handleCategoryBtnClick(todo.category)}/>
 
-  // updates the todo in place (like changeStatus does) so that handlers still holding the
-  // previous todos array, e.g. a checkbox click that also triggered a click-away save, see the change
   function updateFields(fields) {
     Object.assign(todo, fields, { updated_date: Date.now() });
     setTodos([...todos]);
@@ -424,7 +405,7 @@ const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, show
 
   function handleTitleKeyDown(e) {
     if (e.key === 'Enter') {
-      e.preventDefault(); // titles are single-line
+      e.preventDefault();
       saveTitleEdit();
     }
     else if (e.key === 'Escape')
@@ -441,7 +422,6 @@ const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, show
 
   async function duplicateTodo() {
     const now = Date.now();
-    // duplicating a finished task means doing it again, so the copy starts open
     const status = todo.status === 'complete' ? 'incomplete' : todo.status;
     const copy = {
       title: todo.title,
@@ -477,7 +457,6 @@ const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, show
         todo.updated_date = Date.now();
         todo.snooze_date = null;
         if (changeStatus === 'incomplete') {
-          // unticking a completed todo takes that completion back out of its log
           if (todo.status === 'complete' && todo.completed_date && todo.completion_log) {
             const i = todo.completion_log.lastIndexOf(todo.completed_date);
             if (i !== -1)
@@ -507,7 +486,6 @@ const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, show
 
   function setRepeat(choice) {
     const repeat = choice ? newRepeat(choice.every, choice.unit) : null;
-    // a todo that's already done gets its come-back date from the new schedule
     const reappear_date = (repeat && todo.status === 'complete' && todo.completed_date)
       ? nextReappearDate(repeat, todo.completed_date)
       : null;
@@ -599,14 +577,12 @@ const TodoInput = () => {
   const [showNewDescription, setShowNewDescription] = useState(false);
   const [newDescription, setNewDescription] = useState('');
   const [newPriority, setNewPriority] = useState(false);
-  const [newRepeatChoice, setNewRepeatChoice] = useState(null); // { every, unit } or null
+  const [newRepeatChoice, setNewRepeatChoice] = useState(null);
   const [showRepeatPicker, setShowRepeatPicker] = useState(false);
-  // the options row shows once you start typing, and stays while any option is in use
   const showOptions = Boolean(newTodoText) || showNewDescription || newPriority || Boolean(newRepeatChoice);
   const inputRef = useRef(null);
   const descriptionRef = useRef(null);
 
-  // grow the details box with its content
   useEffect(() => {
     const el = descriptionRef.current;
     if (el) {
@@ -672,7 +648,7 @@ const TodoInput = () => {
         priority: newPriority,
         repeat: newRepeatChoice ? newRepeat(newRepeatChoice.every, newRepeatChoice.unit) : null,
         due: dueDate || null,
-        category: categorySelected || null, // new todos go into the list being viewed
+        category: categorySelected || null,
         completed_date: null,
         username: loggedInUser,
         created_date: Date.now(),
@@ -839,10 +815,8 @@ const FilterInput = () => {
 
 // filter overall todos by given status and search query, and sort them
 function filterAndSort(todos, filteredTodos, filterString, status, ordering, ignore_duedate=false, categorySelected='') {
-  // with no filter and no list chosen, show everything. a chosen list that's still empty shows nothing.
   const source = (!filteredTodos.length && !filterString.length && !categorySelected) ? todos : filteredTodos;
   const sorted = sortTodos(source.filter((todo) => todo.status === status), ordering, ignore_duedate);
-  // priority todos go to the top of every open list (the done list stays newest-first)
   if (status === 'complete')
     return sorted;
   return [...sorted.filter((todo) => todo.priority), ...sorted.filter((todo) => !todo.priority)];
@@ -857,8 +831,6 @@ const TodoList = () => {
     setNewCategory, laterExpanded,
     categorySelected, selectList
   } = useContext(TodoContext);
-  // a list you've just made has no todos yet, so it isn't in getLists until the first one is added;
-  // it sits at the front until then
   const lists = useMemo(() => {
     const found = getLists(todos);
     if (categorySelected && !found.some((list) => sameList(list.name, categorySelected)))
@@ -892,14 +864,12 @@ const TodoList = () => {
         </div>
       </div>
       <div className='todoListContainer fadeIn'>
-        {/* tapping the list you're on again goes back to everything */}
         <ListChips
           lists={lists}
           value={categorySelected}
           onSelect={(name, { fromSearch } = {}) => selectList(!fromSearch && sameList(name, categorySelected) ? '' : name)}
           onNewList={(name) => {
             selectList(lists.find((list) => sameList(list.name, name))?.name || name);
-            // a list only exists once it has a todo, so go straight to adding the first one
             setTimeout(() => document.getElementById('newTodoInput')?.focus(), 0);
           }}
         />

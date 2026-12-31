@@ -17,7 +17,7 @@ export const TodoProvider = ({ children }) => {
   const [newCategory, setNewCategory] = useState('');
   const [categoryFilterEnabled, setCategoryFilterEnabled] = useState(false);
   const [categorySelected, setCategorySelected] = useState('');
-  const [expandedTodoId, setExpandedTodoId] = useState(null); // todo whose details panel is open
+  const [expandedTodoId, setExpandedTodoId] = useState(null);
   const [laterExpanded, setLaterExpanded] = useState(false);
   const [archivedExpanded, setArchivedExpanded] = useState(false);
   const [doneExpanded, setDoneExpanded] = useState(false);
@@ -52,15 +52,12 @@ export const TodoProvider = ({ children }) => {
     }
   }, [loggedInUser]);
 
-  // completed repeating todos go back on the list ("do soon") once their next window starts.
-  // checked whenever the list changes and every minute, so an open tab picks it up at midnight.
   useEffect(() => {
     function bringBackRepeatingTodos() {
       const now = Date.now();
       let changed = false;
       todos.forEach((todo) => {
         if (todo.status === 'complete' && todo.repeat && todo.reappear_date && todo.reappear_date <= now) {
-          // updated in place, like the rest of the todo code, so the filtered list sees it too
           Object.assign(todo, { status: 'snoozed', snooze_date: now, completed_date: null, reappear_date: null, updated_date: now });
           updateTodo(todo);
           changed = true;
@@ -112,8 +109,6 @@ export const TodoProvider = ({ children }) => {
     }
   }, [categoryFilterEnabled])
 
-  // show one list's todos, or every todo when name is empty.
-  // new todos default to the list being viewed.
   function selectList(name) {
     setShowFilterInput(false);
     if (!name) {
