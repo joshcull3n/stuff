@@ -1,7 +1,7 @@
 const API_URL_BASE = process.env.REACT_APP_API_URL_BASE || ''; // https://api.joshcullen.co
 
 export async function fetchRemoteTodosForUser(username) {      
-  return fetch(`${API_URL_BASE}/todos?username=${username}`)
+  return fetch(`${API_URL_BASE}/todos?username=${encodeURIComponent(username)}`)
     .then(resp => {
       if (!resp.ok)
         throw new Error('error fetching todos for user');
