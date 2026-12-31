@@ -1,6 +1,7 @@
 import React, { useState, useContext, useEffect } from 'react';
 import { Context } from '../../Context.js'
 import { fetchRemoteTodosForUser, updateTodo } from './todoRequests.js';
+import { sameList } from './lists.js';
 
 export const TodoContext = React.createContext();
 
@@ -16,8 +17,7 @@ export const TodoProvider = ({ children }) => {
   const [newCategory, setNewCategory] = useState('');
   const [categoryFilterEnabled, setCategoryFilterEnabled] = useState(false);
   const [categorySelected, setCategorySelected] = useState('');
-  const [editingTitleIndex, setEditingTitleIndex] = useState('');
-  const [titleFieldWidth, setTitleFieldWidth] = useState('');
+  const [expandedTodoId, setExpandedTodoId] = useState(null);
   const [laterExpanded, setLaterExpanded] = useState(false);
   const [archivedExpanded, setArchivedExpanded] = useState(false);
   const [doneExpanded, setDoneExpanded] = useState(false);
@@ -51,6 +51,27 @@ export const TodoProvider = ({ children }) => {
       });
     }
   }, [loggedInUser]);
+
+  useEffect(() => {
+    function bringBackRepeatingTodos() {
+      const now = Date.now();
+      let changed = false;
+      todos.forEach((todo) => {
+        if (todo.status === 'complete' && todo.repeat && todo.reappear_date && todo.reappear_date <= now) {
+          Object.assign(todo, { status: 'snoozed', snooze_date: now, completed_date: null, reappear_date: null, updated_date: now });
+          updateTodo(todo);
+          changed = true;
+        }
+      });
+      if (changed) {
+        setTodos((current) => [...current]);
+        setFilteredTodos((current) => [...current]);
+      }
+    }
+    bringBackRepeatingTodos();
+    const intervalId = setInterval(bringBackRepeatingTodos, 60 * 1000);
+    return () => clearInterval(intervalId);
+  }, [todos]);
 
   useEffect(() => {
     setFilterString('');
@@ -88,8 +109,24 @@ export const TodoProvider = ({ children }) => {
     }
   }, [categoryFilterEnabled])
 
+  function selectList(name) {
+    setShowFilterInput(false);
+    if (!name) {
+      setCategoryFilterEnabled(false);
+      setCategorySelected('');
+      setNewCategory('');
+      setFilteredTodos(todos);
+      return;
+    }
+    setCategorySelected(name);
+    setNewCategory(name);
+    setCategoryFilterEnabled(true);
+    setFilteredTodos(todos.filter((todo) => sameList(todo.category, name)));
+  }
+
   return (
     <TodoContext.Provider value={{
+      selectList,
       todos, setTodos,
       filteredTodos, setFilteredTodos,
       showFilterInput, setShowFilterInput,
@@ -97,8 +134,7 @@ export const TodoProvider = ({ children }) => {
       ordering, setOrdering,
       newCategory, setNewCategory,
       categoryFilterEnabled, setCategoryFilterEnabled,
-      editingTitleIndex, setEditingTitleIndex,
-      titleFieldWidth, setTitleFieldWidth,
+      expandedTodoId, setExpandedTodoId,
       categorySelected, setCategorySelected,
       loggedInUser,
       laterExpanded, setLaterExpanded,

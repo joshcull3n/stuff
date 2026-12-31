@@ -10,6 +10,8 @@
   --main-bg-color: black;
   --calendar-font: monospace;
   --textbox-placeholder-color: #e3bcaf;
+  --priority-color: var(--main-font-color);
+  --todo-expanded-bg: #e3bcaf12;
   --delete-button: url("../images/delete.png");
   --delete-button-inverse: url("../images/delete_black.png");
   --calendar-left: url("../images/arrows/doubleLeft.png");

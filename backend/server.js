@@ -63,13 +63,55 @@ const todoSchema = new mongoose.Schema({
   created_date: { type: Number, required: true },
   updated_date: { type: Number, required: true },
   snooze_date: Number, // NOTE: snooze_date is actually the date the item was PINNED
-  order: Number
+  order: Number,
+  priority: { type: Boolean, default: false },
+  repeat: {
+    type: new mongoose.Schema({
+      every: { type: Number, required: true },
+      unit: { type: String, enum: ['days', 'weeks', 'months'], required: true },
+      start: { type: Number, required: true }
+    }, { _id: false }),
+    default: null
+  },
+  reappear_date: Number,
+  completion_log: { type: [Number], default: [] }
 });
 
 const Todo = mongoose.model('Todo', todoSchema);
 Todo.init().then(() => {
   console.log('Todo indexes created');
 })
+
+// clean* validators return undefined if absent, INVALID if malformed, otherwise the cleaned value
+const INVALID = Symbol('invalid');
+
+function cleanRepeat(repeat) {
+  if (repeat === undefined)
+    return undefined;
+  if (repeat === null)
+    return null;
+  const every = Number(repeat.every);
+  const start = Number(repeat.start);
+  if (!Number.isInteger(every) || every < 1 || every > 365)
+    return INVALID;
+  if (!['days', 'weeks', 'months'].includes(repeat.unit) || !Number.isFinite(start))
+    return INVALID;
+  return { every, unit: repeat.unit, start };
+}
+
+function cleanCompletionLog(log) {
+  if (log === undefined)
+    return undefined;
+  if (!Array.isArray(log) || log.length > 10000 || !log.every(Number.isFinite))
+    return INVALID;
+  return log;
+}
+
+function cleanOptionalNumber(value) {
+  if (value === undefined || value === null)
+    return value;
+  return Number.isFinite(value) ? value : INVALID;
+}
 
 // ALLOW APP TO PROCESS JSON IN REQUEST BODY
 app.use(express.json());
@@ -354,8 +396,14 @@ app.post('/todos/', async (req, res) => {
     if (!user)
       return res.status(404).json({ message: 'User not found'});
 
+    const repeat = cleanRepeat(todoBody.repeat);
+    if (repeat === INVALID)
+      return res.status(400).json({ message: 'Invalid repeat' });
+
     const todo = new Todo({ 
       username: username, 
+      priority: Boolean(todoBody.priority),
+      repeat: repeat || null,
       title: todoBody.title,
       status: todoBody.status,
       description: todoBody.description,
@@ -389,6 +437,12 @@ app.patch('/todos/', async (req, res) => {
     const newOrder = req.body.order;
     const newSnoozeDate = req.body.snooze_date;
     const completedDate = req.body.completed_date;
+    const newPriority = req.body.priority === undefined ? undefined : Boolean(req.body.priority);
+    const newRepeat = cleanRepeat(req.body.repeat);
+    const newReappearDate = cleanOptionalNumber(req.body.reappear_date);
+    const newCompletionLog = cleanCompletionLog(req.body.completion_log);
+    if ([newRepeat, newReappearDate, newCompletionLog].includes(INVALID))
+      return res.status(400).json({ message: 'Invalid todo fields' });
 
     const updateData = {
       title: newTitle,
@@ -399,7 +453,11 @@ app.patch('/todos/', async (req, res) => {
       order: newOrder,
       updated_date: date,
       completed_date: completedDate,
-      snooze_date: newSnoozeDate
+      snooze_date: newSnoozeDate,
+      priority: newPriority,
+      repeat: newRepeat,
+      reappear_date: newReappearDate,
+      completion_log: newCompletionLog
     }
     const cleanUpdateData = Object.fromEntries(
       Object.entries(updateData).filter(([_, value]) => value !== undefined)
