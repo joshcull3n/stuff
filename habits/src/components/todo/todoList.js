@@ -122,16 +122,6 @@ const BaseButtonElement = ({text, type, onclick}) => {
       imgId: "unpinButton", 
       alt: "unpin" 
     },
-    arc: { 
-      className: "todoButton", 
-      imgId: "archiveButton", 
-      alt: "archive" 
-    },
-    unarc: { 
-      className: "todoButton", 
-      imgId: "unarchiveButton", 
-      alt: "archive" 
-    },
     filter: {
       className: "todoButton",
       imgId: "filterButton",
@@ -219,7 +209,7 @@ function useClickAway(active, onAway) {
 }
 
 // top level, not inside TodoRow, so its inputs keep focus across re-renders
-const TodoDetails = ({ todo, editingTitle, onEditTitle, onSaveTitleEdit, onCancelTitleEdit, onSaveDescription, onTogglePriority, onSetRepeat, onDuplicate, onDelete }) => {
+const TodoDetails = ({ todo, editingTitle, onEditTitle, onSaveTitleEdit, onCancelTitleEdit, onSaveDescription, onTogglePriority, onSetRepeat, onToggleArchive, onDelete }) => {
   const [editingDetails, setEditingDetails] = useState(false);
   const [draft, setDraft] = useState('');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -336,7 +326,7 @@ const TodoDetails = ({ todo, editingTitle, onEditTitle, onSaveTitleEdit, onCance
             <span className={actionClass(false)} onClick={onTogglePriority}>{todo.priority ? 'remove priority' : 'priority'}</span>
             <span className={actionClass(Boolean(todo.repeat))} onClick={() => setShowRepeatPicker(true)}>{repeatLabel}</span>
             { completionLog.length > 0 && <span className={actionClass(showLog)} onClick={() => setShowLog(!showLog)}>history</span> }
-            <span className={actionClass(false)} onClick={onDuplicate}>duplicate</span>
+            <span className={actionClass(false)} onClick={onToggleArchive}>{todo.status === 'archived' ? 'unarchive' : 'archive'}</span>
             <span className={actionClass(confirmingDelete, ' danger')} onClick={handleDeleteClick}>{confirmingDelete ? 'really delete?' : 'delete'}</span>
           </div>
         ) }
@@ -344,9 +334,9 @@ const TodoDetails = ({ todo, editingTitle, onEditTitle, onSaveTitleEdit, onCance
   );
 }
 
-const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, showDoneDate=false, isPinned=false}) => {
+const TodoRow = ({todo, showPinBtn, done, showDueDate=true, showDoneDate=false, isPinned=false}) => {
   const { mobile } = useContext(Context);
-  const { todos, setTodos, loggedInUser,
+  const { todos, setTodos,
     filterString,
     filteredTodos, setFilteredTodos,
     categorySelected,
@@ -383,8 +373,6 @@ const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, show
   const CompleteBtn = () => <BaseButtonElement text="fin" type={(done && "finDone") || "fin"} onclick={() => changeStatus(todo, 'complete', 'incomplete')}/>
   const PinBtn = () => <BaseButtonElement text="pin" type="pin" onclick={() => changeStatus(todo, 'snoozed', 'incomplete')}/>
   const UnpinBtn = () => <BaseButtonElement text="unpin" type="unpin" onclick={() => changeStatus(todo, 'snoozed', 'incomplete')}/>
-  const ArchiveBtn = () => <BaseButtonElement text="arc" type="arc" onclick={() => changeStatus(todo, 'archived')}/> 
-  const UnarchiveBtn = () => <BaseButtonElement text="unarc" type="unarc" onclick={() => changeStatus(todo, 'incomplete')}/> 
   const CategoryBtn = () => <BaseButtonElement text={todo.category} type="category" onclick={() => handleCategoryBtnClick(todo.category)}/>
 
   function updateFields(fields) {
@@ -418,33 +406,6 @@ const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, show
     setTodos(newTodos);
     setFilteredTodos(getFilteredTodos(newTodos, categorySelected, filterString));
     deleteTodoReq(todo._id);
-  }
-
-  async function duplicateTodo() {
-    const now = Date.now();
-    const status = todo.status === 'complete' ? 'incomplete' : todo.status;
-    const copy = {
-      title: todo.title,
-      status: status,
-      description: todo.description ?? null,
-      due: todo.due_date ?? null,
-      category: todo.category ?? null,
-      priority: Boolean(todo.priority),
-      repeat: todo.repeat ? newRepeat(todo.repeat.every, todo.repeat.unit) : null,
-      completed_date: null,
-      username: loggedInUser,
-      created_date: now,
-      updated_date: now,
-      order: todos.length + 1,
-      snooze_date: status === 'snoozed' ? now : null
-    };
-    const created = await postNewTodo(loggedInUser, copy);
-    const newTodos = [...todos, created];
-    setTodos(newTodos);
-    setFilteredTodos(getFilteredTodos(newTodos, categorySelected, filterString));
-    if (status === 'incomplete')
-      setLaterExpanded(true);
-    setExpandedTodoId(null);
   }
 
   // if task status is already status, use altStatus
@@ -525,7 +486,6 @@ const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, show
         { (mobile !== true && showDoneDate && <DoneDate />) || <div></div>}
         { (mobile !== true && todo.category && <span><CategoryBtn /></span>) || <div></div> }
         { showPinBtn === true && ( isPinned && <UnpinBtn /> || <PinBtn /> ) || <div></div>}
-        { (mobile !== true && showArchiveBtn === true && <ArchiveBtn />) || (showArchiveBtn === false && <UnarchiveBtn />) }
       </div>
       { expanded && (
         <TodoDetails
@@ -537,7 +497,7 @@ const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, show
           onSaveDescription={(description) => updateFields({ description })}
           onTogglePriority={() => updateFields({ priority: !todo.priority })}
           onSetRepeat={setRepeat}
-          onDuplicate={duplicateTodo}
+          onToggleArchive={() => { changeStatus(todo, 'archived', 'incomplete'); setExpandedTodoId(null); }}
           onDelete={deleteTodo}
         />
       ) }
@@ -882,7 +842,7 @@ const TodoList = () => {
             <div className=''> 
               <div style={{fontSize:'x-small'}}><PanelTitle title='do soon' count={pinnedTodos.length}/></div>
                 { true && pinnedTodos.length > 0 ? pinnedTodos.map((todo, index) => (
-                  <TodoRow todo={todo} showPinBtn={true} showArchiveBtn={true} key={todo._id} isPinned={true} />
+                  <TodoRow todo={todo} showPinBtn={true} key={todo._id} isPinned={true} />
                 )) : <></> }
               </div>
           </div>
@@ -890,7 +850,7 @@ const TodoList = () => {
         <div className='todoGrid'>
             { openTodos.length > 0 && pinnedTodos.length > 0 && <div style={{fontSize:'x-small'}}><PanelTitle title='do later' count={openTodos.length} expanded={laterExpanded}/></div> }
             { laterExpanded || pinnedTodos.length <= 0 ? openTodos.map((todo, index) => (
-                <TodoRow todo={todo} showPinBtn={true} showArchiveBtn={true} key={todo._id} />
+                <TodoRow todo={todo} showPinBtn={true} key={todo._id} />
               )) : <></> }
         </div>
       </div>
@@ -934,7 +894,7 @@ const ArchiveList = () => {
       <div className="todoGrid">
         {
           archivedExpanded && archivedTodos.length > 0 ? archivedTodos.map((todo, index) => (
-            <TodoRow todo={todo} showPinBtn={false} showArchiveBtn={false} key={todo._id} />
+            <TodoRow todo={todo} showPinBtn={false} key={todo._id} />
           )) : <div className='todoRow' style={{'padding': '0px'}}></div>
         }
       </div>

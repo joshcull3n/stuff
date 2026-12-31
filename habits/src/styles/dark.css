@@ -23,8 +23,6 @@
   --sidebar-shadow: #ffffff15;
   --pin-button: url("../images/top_dark.svg");
   --unpin-button: url("../images/top_selected_dark.svg");
-  --archive-button: url("../images/archive_dark.svg");
-  --unarchive-button: url("../images/unarchive_dark.svg");
   --filter-button: url("../images/filter_dark.png");
   --dateSelector-background: url('../images/date_dark.png') no-repeat center;
   --category-dropdown-color-hover: #000;
