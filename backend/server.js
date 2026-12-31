@@ -15,6 +15,7 @@ console.log('connecting to : ', uri)
 
 // CONNECT TO MONGODB
 const { mongoose } = require('mongoose');
+mongoose.set('sanitizeFilter', true);
 mongoose.connect(uri);
 
 // CREATE SCHEMAS & MODELS
@@ -293,7 +294,7 @@ app.put('/habits/habits', async (req, res) => {
 
     // delete habits not in the new set
     const habitsToDelete = existingHabits.filter(oldHabit => !newHabits.some(newHabit => newHabit._id === oldHabit._id.toString()));
-    await Habit.deleteMany({_id: {$in: habitsToDelete.map(habit => habit._id)}});
+    await Habit.deleteMany({_id: mongoose.trusted({$in: habitsToDelete.map(habit => habit._id)})});
 
     // update habits that are in both sets
     const habitsToUpdate = existingHabits.filter(oldHabit => newHabits.some(newHabit => newHabit._id === oldHabit._id.toString()));
@@ -365,13 +366,8 @@ app.delete('/habits/habits/', async (req, res) => {
 // TODOS URLS
 // get all todos for user
 app.get('/todos/', async (req, res) => {
-  if (req.query.username === undefined) {
-    try {
-      res.status(200).json('I\'m up wyd');
-    } catch (error) {
-      res.status(500);
-    }
-  }
+  if (req.query.username === undefined)
+    return res.status(200).json('I\'m up wyd');
   try {
     const username = req.query.username;
     const user = await User.findOne({ username: username });
