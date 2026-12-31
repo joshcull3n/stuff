@@ -51,7 +51,7 @@ const EnterPasswordPrompt = ({usernameAttempt, passwordProtected, inputRef, user
 
   var failMessage = '';
   if (loginFailed)
-    failMessage = 'wrong...';
+    failMessage = typeof loginFailed === 'string' ? loginFailed : 'wrong...';
 
   return ( // if user exists but requires password
     <div>
@@ -145,7 +145,11 @@ const UsernamePrompt = () => {
     else if (e.key === 'Enter' && e.target.value) {
       if (askForPassword) {
         login(usernameInput, e.target.value).then(session => {
-          if (session)
+          if (session?.rateLimited) {
+            setPasswordInput('');
+            setLoginFailed('too many attempts. try again later.');
+          }
+          else if (session)
             startSession(session);
           else {
             setPasswordInput('');
