@@ -10,7 +10,8 @@
   --main-bg-color: black;
   --calendar-font: monospace;
   --textbox-placeholder-color: #e3bcaf;
-  --ellipsis-button: url("../images/ellipsis_dark.png");
+  --priority-color: var(--main-font-color); /* priority uses the theme accent */
+  --todo-expanded-bg: #e3bcaf12;
   --delete-button: url("../images/delete.png");
   --delete-button-inverse: url("../images/delete_black.png");
   --calendar-left: url("../images/arrows/doubleLeft.png");

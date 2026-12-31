@@ -1,7 +1,9 @@
-import { useContext, useState, useRef, useEffect } from 'react'
+import { useContext, useState, useRef, useEffect, useMemo } from 'react'
 import { Context } from '../../Context.js'
 import { TodoContext } from './todoContext.js'
 import { postNewTodo, deleteTodoReq, updateTodo } from './todoRequests.js';
+import { RepeatPicker, describeRepeat, formatDay, formatDayTime, newRepeat, nextReappearDate } from './repeat.js';
+import { ListChips, getLists, sameList } from './lists.js';
 
 /* DB SCHEMA
 const testTask4 = {
@@ -88,7 +90,7 @@ function getFilteredTodos(array, categorySelected, filterString) {
   return array.filter((todo) => {
     let categorySelectedStr = categorySelected ? categorySelected.toLowerCase() : null;
     if (categorySelectedStr) {
-      return (todo.category && todo.category.toLowerCase().includes(categorySelectedStr))
+      return sameList(todo.category, categorySelected)
     }
     else if (filterString) {
       return (todo.title.toLowerCase().includes(filterString) || todo.category && todo.category.toLowerCase().includes(filterString))
@@ -109,11 +111,6 @@ const BaseButtonElement = ({text, type, onclick}) => {
     finDone: { 
       className: "checkboxContainer", 
       content: <input type="checkbox" checked="true"/>
-    },
-    moreOptions: { 
-      className: "todoButton moreOptionsButton", 
-      imgId: "moreOptionsButton", 
-      alt: "x"
     },
     pin: { 
       className: "todoButton", 
@@ -163,19 +160,240 @@ const BaseButtonElement = ({text, type, onclick}) => {
   return ( <div className="todoBtn">{text}</div>)
 }
 
-const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, showDoneDate=false, isPinned=false, showMoreOptions}) => {
-  const rowRef = useRef(null);
+// matches http(s) urls and bare www. addresses inside free text
+const URL_IN_TEXT = /(https?:\/\/[^\s<]+|www\.[^\s<]+)/gi;
+
+// turn a matched url into a safe http(s) href, or null if it isn't a valid web link
+function toHref(match) {
+  try {
+    const url = new URL(/^www\./i.test(match) ? `https://${match}` : match);
+    return (url.protocol === 'http:' || url.protocol === 'https:') ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+// render text with any valid urls in it as clickable links
+function linkify(text) {
+  const parts = [];
+  let last = 0;
+  for (const m of text.matchAll(URL_IN_TEXT)) {
+    // leave trailing punctuation like "see example.com." or "(www.x.com)" out of the link
+    const raw = m[0].replace(/[.,;:!?'")\]]+$/, '');
+    const href = toHref(raw);
+    if (!href)
+      continue;
+    if (m.index > last)
+      parts.push(text.slice(last, m.index));
+    parts.push(
+      <a key={m.index} className="todoDetailsLink" href={href} target="_blank" rel="noopener noreferrer">{raw}</a>
+    );
+    last = m.index + raw.length;
+  }
+  if (last < text.length)
+    parts.push(text.slice(last));
+  return parts;
+}
+
+// while `active`, a click anywhere outside the editor (elements marked data-todo-editor,
+// i.e. the text field and its save/cancel buttons) calls onAway. clicks whose press started
+// inside the editor (e.g. selecting text and releasing outside) are ignored, and it listens for
+// taps rather than touches so scrolling on a phone doesn't save.
+// onAway runs just after the click has been handled: saving first would re-render the list and
+// swap out the clicked element (TodoRow's buttons are inline components), swallowing the click.
+function useClickAway(active, onAway) {
+  const onAwayRef = useRef(onAway);
+  onAwayRef.current = onAway;
+
+  useEffect(() => {
+    if (!active)
+      return;
+    let pressStartedInside = false;
+    const isInside = (target) => target instanceof Element && target.closest('[data-todo-editor]');
+    const handlePointerDown = (e) => { pressStartedInside = Boolean(isInside(e.target)); };
+    const handleClick = (e) => {
+      if (!pressStartedInside && !isInside(e.target)) {
+        const save = onAwayRef.current; // the version holding the current draft
+        setTimeout(save, 0);
+      }
+      pressStartedInside = false;
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    document.addEventListener('click', handleClick, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+      document.removeEventListener('click', handleClick, true);
+    };
+  }, [active]);
+}
+
+// expanded panel shown under a todo row when its title is clicked.
+// defined at the top level (not inside TodoRow) so its inputs keep focus across re-renders.
+// the title itself is edited in place in the row (see TodoRow); this panel only shows its save/cancel buttons
+const TodoDetails = ({ todo, editingTitle, onEditTitle, onSaveTitleEdit, onCancelTitleEdit, onSaveDescription, onTogglePriority, onSetRepeat, onDuplicate, onDelete }) => {
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [showRepeatPicker, setShowRepeatPicker] = useState(false);
+  // the repeat button doubles as the label for the current schedule
+  const repeatLabel = todo.repeat
+    ? `↻ ${describeRepeat(todo.repeat)}${todo.status === 'complete' && todo.reappear_date ? ` · back ${formatDay(todo.reappear_date)}` : ''}`
+    : 'repeat';
+  const [showLog, setShowLog] = useState(false);
+  const completionLog = todo.completion_log || [];
+  const detailsRef = useRef(null);
+
+  // grow the description box with its content
+  useEffect(() => {
+    const el = detailsRef.current;
+    if (editingDetails && el) {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  }, [editingDetails, draft]);
+
+  // put the cursor at the end of an existing description when it opens
+  useEffect(() => {
+    const el = detailsRef.current;
+    if (editingDetails && el)
+      el.setSelectionRange(el.value.length, el.value.length);
+  }, [editingDetails]);
+
+  useClickAway(editingDetails, saveDetails);
+
+  function startDetailsEdit() {
+    setConfirmingDelete(false);
+    onCancelTitleEdit();
+    setDraft(todo.description || '');
+    setEditingDetails(true);
+  }
+
+  function saveDetails() {
+    const description = draft.trim();
+    if (description !== (todo.description || ''))
+      onSaveDescription(description);
+    setEditingDetails(false);
+  }
+
+  function handleDetailsKeyDown(e) {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      saveDetails();
+    }
+    else if (e.key === 'Escape')
+      setEditingDetails(false);
+  }
+
+  function startTitleEdit() {
+    setEditingDetails(false);
+    setConfirmingDelete(false);
+    onEditTitle();
+  }
+
+  function handleDeleteClick() {
+    if (confirmingDelete)
+      onDelete();
+    else {
+      setEditingDetails(false);
+      setConfirmingDelete(true);
+    }
+  }
+
+  const actionClass = (active, extra = '') => `todoAction${active ? ' selected' : ''}${extra}`;
+
+  const timesCompleted = `completed ${completionLog.length} ${completionLog.length === 1 ? 'time' : 'times'}`;
+
+  return (
+    <div className="todoDetails fadeIn">
+      { editingDetails
+        ? (
+          <textarea
+            ref={detailsRef}
+            data-todo-editor
+            className="todoDetailsInput todoDescriptionInput"
+            autoFocus
+            rows={2}
+            value={draft}
+            placeholder="add details..."
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={handleDetailsKeyDown}
+          />
+        )
+        : todo.description && (
+          <div className="todoDescription" onDoubleClick={startDetailsEdit}>{linkify(todo.description)}</div>
+        ) }
+      { showLog && completionLog.length > 0 && (
+        <div className="todoLog">
+          <div className="todoLogSummary">{timesCompleted}</div>
+          {[...completionLog].reverse().map((ms, i) => <div key={`${ms}-${i}`}>{formatDayTime(ms)}</div>)}
+        </div>
+      ) }
+      { (editingDetails || editingTitle)
+        ? (
+          <div className="todoEditButtons" data-todo-editor>
+            <button type="button" className="todoEditButton primary" onClick={editingTitle ? onSaveTitleEdit : saveDetails}>save</button>
+            <button type="button" className="todoEditButton" onClick={editingTitle ? onCancelTitleEdit : () => setEditingDetails(false)}>cancel</button>
+          </div>
+        )
+        : showRepeatPicker
+        ? (
+          <RepeatPicker
+            value={todo.repeat}
+            onCancel={() => setShowRepeatPicker(false)}
+            onSave={(choice) => { onSetRepeat(choice); setShowRepeatPicker(false); }}
+          />
+        )
+        : (
+          <div className="todoDetailsActions">
+            <span className={actionClass(false)} onClick={startTitleEdit}>edit title</span>
+            <span className={actionClass(false)} onClick={startDetailsEdit}>{todo.description ? 'edit details' : 'add details'}</span>
+            <span className={actionClass(false)} onClick={onTogglePriority}>{todo.priority ? 'remove priority' : 'priority'}</span>
+            <span className={actionClass(Boolean(todo.repeat))} onClick={() => setShowRepeatPicker(true)}>{repeatLabel}</span>
+            { completionLog.length > 0 && <span className={actionClass(showLog)} onClick={() => setShowLog(!showLog)}>history</span> }
+            <span className={actionClass(false)} onClick={onDuplicate}>duplicate</span>
+            <span className={actionClass(confirmingDelete, ' danger')} onClick={handleDeleteClick}>{confirmingDelete ? 'really delete?' : 'delete'}</span>
+          </div>
+        ) }
+    </div>
+  );
+}
+
+const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, showDoneDate=false, isPinned=false}) => {
   const { mobile } = useContext(Context);
-  const { todos, setTodos, 
-    setNewCategory, setFilterString, 
-    filterString, setFilteredTodos, 
-    setCategoryFilterEnabled, setShowFilterInput,
-    editingTitleIndex, setEditingTitleIndex,
-    titleFieldWidth, setTitleFieldWidth, 
-    categorySelected, setCategorySelected,
-    setLaterExpanded
+  const { todos, setTodos, loggedInUser,
+    filterString,
+    filteredTodos, setFilteredTodos,
+    categorySelected,
+    setLaterExpanded,
+    expandedTodoId, setExpandedTodoId,
+    selectList
   } = useContext(TodoContext);
-  const [editingTitleValue, setEditingTitleValue] = useState(todo.title);
+  const expanded = expandedTodoId === todo._id;
+  const [titleDraft, setTitleDraft] = useState(null); // non-null while the title is being edited in place
+  const titleInputRef = useRef(null);
+  const editingTitle = expanded && titleDraft !== null;
+
+  // closing the row abandons an unsaved title edit
+  useEffect(() => {
+    if (!expanded)
+      setTitleDraft(null);
+  }, [expanded]);
+
+  // grow the title field with its content
+  useEffect(() => {
+    const el = titleInputRef.current;
+    if (el) {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  }, [titleDraft]);
+
+  // put the cursor at the end of the title when editing starts
+  useEffect(() => {
+    const el = titleInputRef.current;
+    if (editingTitle && el)
+      el.setSelectionRange(el.value.length, el.value.length);
+  }, [editingTitle]);
 
   const DueDate = () => <div className="todoCell todoLabel dueDate">{getDueDateString(todo.due_date)}</div>
   const DoneDate = () => <div className="todoCell todoLabel doneDate">{getDoneDateString(todo.completed_date)}</div>
@@ -184,88 +402,69 @@ const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, show
   const UnpinBtn = () => <BaseButtonElement text="unpin" type="unpin" onclick={() => changeStatus(todo, 'snoozed', 'incomplete')}/>
   const ArchiveBtn = () => <BaseButtonElement text="arc" type="arc" onclick={() => changeStatus(todo, 'archived')}/> 
   const UnarchiveBtn = () => <BaseButtonElement text="unarc" type="unarc" onclick={() => changeStatus(todo, 'incomplete')}/> 
-  const MoreOptionsBtn = () => <BaseButtonElement text="moreOptions" type="moreOptions" onclick={() => showMoreOptions(todo._id, rowRef.current)}/>
   const CategoryBtn = () => <BaseButtonElement text={todo.category} type="category" onclick={() => handleCategoryBtnClick(todo.category)}/>
-  const Title = () => {
-    const titleFieldRef = useRef(null);
-    const editFieldRef = useRef(null);
 
-    const handleTitleDoubleClick = (todo) => {
-      if (!todo.title)
-        return
-      if (String(todos.indexOf(todo)) !== editingTitleIndex) {
-        setEditingTitleIndex(String(todos.indexOf(todo)));
-        setEditingTitleValue(todo.title);
-        setTitleFieldWidth(`${titleFieldRef.current.offsetWidth - 6}px`);
-      }
-    }
-  
-    const handleEditingTitleKeyDown = (e, todo) => {
-      if (e.code === 'Enter') {
-        changeTitle(todo, e.target.value);
-        setEditingTitleIndex('');
-        setEditingTitleValue('');
-        setTitleFieldWidth('');
-      }
-      if (e.code === 'Escape') {
-        setEditingTitleIndex('');
-        setEditingTitleValue('');
-        setTitleFieldWidth('');
-      }
-    }
-
-    useEffect(() => {
-      if (editFieldRef.current && titleFieldWidth)
-        editFieldRef.current.style.width = titleFieldWidth; // required because the input field is not width bound by the field content
-    }, [titleFieldWidth]);
-
-    useEffect(() => {
-      const handleClickOutside = (e) => {
-        if (editFieldRef.current && !editFieldRef.current.contains(e.target)) {
-          setEditingTitleIndex('');
-          setEditingTitleValue('');
-          setTitleFieldWidth('');
-        }
-      };
-  
-      if (editingTitleIndex === String(todos.indexOf(todo))) {
-        document.addEventListener('mousedown', handleClickOutside);
-      }
-  
-      return () => {
-        document.removeEventListener('mousedown', handleClickOutside);
-      };
-    }, [editingTitleIndex])
-
-    if (editingTitleIndex === String(todos.indexOf(todo)))
-      return (
-        <input 
-          ref={editFieldRef}
-          className={(done && "todoCell doneTitle") || "todoCell"} 
-          onDoubleClick={handleTitleDoubleClick} 
-          onKeyDown={(e) => handleEditingTitleKeyDown(e, todo)}
-          autoFocus 
-          defaultValue={editingTitleValue}
-        />
-      )
-    return (
-      <div
-        ref={titleFieldRef}
-        className={(done && "todoCell doneTitle") || "todoCell"} 
-        onDoubleClick={() => handleTitleDoubleClick(todo)}
-      >
-          {/* <div>{todo.title}</div>
-          <div style={{'maxWidth':'15px'}}><EditBtn /></div> */}
-          {todo.title}
-        </div>
-    )
+  // updates the todo in place (like changeStatus does) so that handlers still holding the
+  // previous todos array, e.g. a checkbox click that also triggered a click-away save, see the change
+  function updateFields(fields) {
+    Object.assign(todo, fields, { updated_date: Date.now() });
+    setTodos([...todos]);
+    setFilteredTodos([...filteredTodos]);
+    updateTodo(todo);
   }
 
-  function deleteTodo(todoToDelete) {
-    let newTodoArray = todos.filter(todo => todo._id !== todoToDelete._id)
-    setTodos(newTodoArray);
-    setFilteredTodos(getFilteredTodos(newTodoArray, categorySelected, filterString));
-    deleteTodoReq(todoToDelete._id);
+  useClickAway(editingTitle, saveTitleEdit);
+
+  function saveTitleEdit() {
+    const title = (titleDraft || '').trim();
+    if (title && title !== todo.title)
+      updateFields({ title });
+    setTitleDraft(null);
+  }
+
+  function handleTitleKeyDown(e) {
+    if (e.key === 'Enter') {
+      e.preventDefault(); // titles are single-line
+      saveTitleEdit();
+    }
+    else if (e.key === 'Escape')
+      setTitleDraft(null);
+  }
+
+  function deleteTodo() {
+    const newTodos = todos.filter(t => t._id !== todo._id);
+    setExpandedTodoId(null);
+    setTodos(newTodos);
+    setFilteredTodos(getFilteredTodos(newTodos, categorySelected, filterString));
+    deleteTodoReq(todo._id);
+  }
+
+  async function duplicateTodo() {
+    const now = Date.now();
+    // duplicating a finished task means doing it again, so the copy starts open
+    const status = todo.status === 'complete' ? 'incomplete' : todo.status;
+    const copy = {
+      title: todo.title,
+      status: status,
+      description: todo.description ?? null,
+      due: todo.due_date ?? null,
+      category: todo.category ?? null,
+      priority: Boolean(todo.priority),
+      repeat: todo.repeat ? newRepeat(todo.repeat.every, todo.repeat.unit) : null,
+      completed_date: null,
+      username: loggedInUser,
+      created_date: now,
+      updated_date: now,
+      order: todos.length + 1,
+      snooze_date: status === 'snoozed' ? now : null
+    };
+    const created = await postNewTodo(loggedInUser, copy);
+    const newTodos = [...todos, created];
+    setTodos(newTodos);
+    setFilteredTodos(getFilteredTodos(newTodos, categorySelected, filterString));
+    if (status === 'incomplete')
+      setLaterExpanded(true);
+    setExpandedTodoId(null);
   }
 
   // if task status is already status, use altStatus
@@ -277,10 +476,22 @@ const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, show
       if (todo._id === todoToUpdate._id) {
         todo.updated_date = Date.now();
         todo.snooze_date = null;
-        if (changeStatus === 'incomplete')
+        if (changeStatus === 'incomplete') {
+          // unticking a completed todo takes that completion back out of its log
+          if (todo.status === 'complete' && todo.completed_date && todo.completion_log) {
+            const i = todo.completion_log.lastIndexOf(todo.completed_date);
+            if (i !== -1)
+              todo.completion_log = todo.completion_log.filter((_, j) => j !== i);
+          }
           todo.completed_date = null;
-        else if (changeStatus === 'complete')
-          todo.completed_date = Date.now();
+          todo.reappear_date = null;
+        }
+        else if (changeStatus === 'complete') {
+          const now = Date.now();
+          todo.completed_date = now;
+          todo.completion_log = [...(todo.completion_log || []), now];
+          todo.reappear_date = todo.repeat ? nextReappearDate(todo.repeat, now) : null;
+        }
         else if (changeStatus === 'snoozed') {
           setLaterExpanded(true);
           todo.snooze_date = Date.now();
@@ -294,41 +505,64 @@ const TodoRow = ({todo, showPinBtn, showArchiveBtn, done, showDueDate=true, show
     setTodos(newTodos);
   }
 
-  function changeTitle(todoToUpdate, newTitle) {
-    if (newTitle === todoToUpdate.title)
-      return
-    const newTodos = todos.map(todo => {
-      if (todo._id === todoToUpdate._id) {
-        todo.updated_date = Date.now();
-        todo.title = newTitle;
-      }
-      return todo;
-    })
-    updateTodo(todoToUpdate)
-    setTodos(newTodos);
+  function setRepeat(choice) {
+    const repeat = choice ? newRepeat(choice.every, choice.unit) : null;
+    // a todo that's already done gets its come-back date from the new schedule
+    const reappear_date = (repeat && todo.status === 'complete' && todo.completed_date)
+      ? nextReappearDate(repeat, todo.completed_date)
+      : null;
+    updateFields({ repeat, reappear_date });
   }
 
   function handleCategoryBtnClick(category) {
-    setCategoryFilterEnabled(true);
-    setCategorySelected(category);
-    setNewCategory(category);
-    setShowFilterInput(false);
-    setFilteredTodos(
-      todos.filter((todo) => { return (todo.category && todo.category.toLowerCase().includes(category.toLowerCase()))})
-    );
+    selectList(category);
   }
 
+  const titleClass = `${(done && "todoCell doneTitle") || "todoCell"} todoTitle${expanded ? ' isOpen' : ''}`;
+
   return (
-    <div className='todoRow' ref={rowRef}>
-      <CompleteBtn />
-      <Title />
-      {/* { (mobile !== true && <EditBtn />) || <div></div> } */}
-      { (mobile !== true && showDueDate && <DueDate />) || <div></div> }
-      { (mobile !== true && showDoneDate && <DoneDate />) || <div></div>}
-      { (mobile !== true && todo.category && <span><CategoryBtn /></span>) || <div></div> }
-      { showPinBtn === true && ( isPinned && <UnpinBtn /> || <PinBtn /> ) || <div></div>}
-      { (mobile !== true && showArchiveBtn === true && <ArchiveBtn />) || (showArchiveBtn === false && <UnarchiveBtn />) }
-      { (mobile !== true && <MoreOptionsBtn />) }
+    <div className={`todoRowContainer${expanded ? ' isOpen' : ''}${todo.priority ? ' priority' : ''}`}>
+      <div className='todoRow'>
+        <CompleteBtn />
+        { editingTitle
+          ? (
+            <textarea
+              ref={titleInputRef}
+              data-todo-editor
+              className={`${titleClass} todoTitleInput`}
+              autoFocus
+              rows={1}
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value.replace(/\n/g, ' '))}
+              onKeyDown={handleTitleKeyDown}
+            />
+          )
+          : (
+            <div className={titleClass} onClick={() => setExpandedTodoId(expanded ? null : todo._id)}>
+              {todo.title}
+              { todo.repeat && <span className="todoRepeatMark" title={`repeats ${describeRepeat(todo.repeat)}`}>↻</span> }
+            </div>
+          ) }
+        { (mobile !== true && showDueDate && <DueDate />) || <div></div> }
+        { (mobile !== true && showDoneDate && <DoneDate />) || <div></div>}
+        { (mobile !== true && todo.category && <span><CategoryBtn /></span>) || <div></div> }
+        { showPinBtn === true && ( isPinned && <UnpinBtn /> || <PinBtn /> ) || <div></div>}
+        { (mobile !== true && showArchiveBtn === true && <ArchiveBtn />) || (showArchiveBtn === false && <UnarchiveBtn />) }
+      </div>
+      { expanded && (
+        <TodoDetails
+          todo={todo}
+          editingTitle={editingTitle}
+          onEditTitle={() => setTitleDraft(todo.title)}
+          onSaveTitleEdit={saveTitleEdit}
+          onCancelTitleEdit={() => setTitleDraft(null)}
+          onSaveDescription={(description) => updateFields({ description })}
+          onTogglePriority={() => updateFields({ priority: !todo.priority })}
+          onSetRepeat={setRepeat}
+          onDuplicate={duplicateTodo}
+          onDelete={deleteTodo}
+        />
+      ) }
     </div>
   )
 }
@@ -354,18 +588,53 @@ const TodoInput = () => {
   const { 
     todos, setTodos, 
     loggedInUser, 
-    newCategory, setNewCategory, 
     categorySelected, 
     setFilteredTodos,
     filterString,
-    categoryFilterEnabled,
-    setShowFilterInput,
     setLaterExpanded,
     setArchivedExpanded
   } = useContext(TodoContext);
   const [newTodoText, setNewTodoText] = useState('');
   const [newDueDate, setNewDueDate] = useState('');
+  const [showNewDescription, setShowNewDescription] = useState(false);
+  const [newDescription, setNewDescription] = useState('');
+  const [newPriority, setNewPriority] = useState(false);
+  const [newRepeatChoice, setNewRepeatChoice] = useState(null); // { every, unit } or null
+  const [showRepeatPicker, setShowRepeatPicker] = useState(false);
+  // the options row shows once you start typing, and stays while any option is in use
+  const showOptions = Boolean(newTodoText) || showNewDescription || newPriority || Boolean(newRepeatChoice);
   const inputRef = useRef(null);
+  const descriptionRef = useRef(null);
+
+  // grow the details box with its content
+  useEffect(() => {
+    const el = descriptionRef.current;
+    if (el) {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  }, [showNewDescription, newDescription]);
+
+  function toggleNewDescription() {
+    const opening = !showNewDescription;
+    setShowNewDescription(opening);
+    if (opening)
+      setTimeout(() => descriptionRef.current?.focus(), 0);
+    else
+      inputRef.current?.focus();
+  }
+
+  function closeRepeatPicker() {
+    setShowRepeatPicker(false);
+    inputRef.current?.focus();
+  }
+
+  const handleNewDescriptionKeyDown = async (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      await inputTodo();
+    }
+  }
 
   const INPUT_STATUS = Object.freeze({
     later: 'incomplete',
@@ -399,9 +668,11 @@ const TodoInput = () => {
         id: todos.length + 1,
         title: newTodoText,
         status: status,
-        description: null,
+        description: newDescription.trim() || null,
+        priority: newPriority,
+        repeat: newRepeatChoice ? newRepeat(newRepeatChoice.every, newRepeatChoice.unit) : null,
         due: dueDate || null,
-        category: newCategory || null,
+        category: categorySelected || null, // new todos go into the list being viewed
         completed_date: null,
         username: loggedInUser,
         created_date: Date.now(),
@@ -415,117 +686,25 @@ const TodoInput = () => {
       setTodos(tempArray);
       setNewTodoText('');
       setNewDueDate('');
+      setNewDescription('');
+      setShowNewDescription(false);
+      setNewPriority(false);
+      setNewRepeatChoice(null);
       setFilteredTodos(getFilteredTodos(tempArray, categorySelected, filterString));
       if (status === INPUT_STATUS.later)
         setLaterExpanded(true)
       if (status === INPUT_STATUS.archived)
         setArchivedExpanded(true)
-      if (!categoryFilterEnabled)
-        setNewCategory('');
 
       inputRef.current?.focus();
     }
   }
 
-  const CategoryDropdown = () => {
-    const [showCategoryList, setShowCategoryList] = useState(false);
-    const [creatingCategory, setCreatingCategory] = useState(false);
-    const [creatingCategoryValue, setCreatingCategoryValue] = useState('');
-    const { categorySelected, setCategorySelected,
-      setCategoryFilterEnabled, setNewCategory, setFilterString
-    } = useContext(TodoContext);
-    const { lightMode } = useContext(Context);
-    const catDropdownRef = useRef(null);
-
-    const existingCategories = [];
-    todos.forEach(todo => {
-      if (todo.category && !existingCategories.includes(todo.category))
-        existingCategories.push(todo.category);
-    });
-
-    const handleCategoryDropdownClick = () => {
-      setShowCategoryList(!showCategoryList);
-    }
-
-    useEffect(() => {
-      const handleClickOutside = (e) => {
-        if (catDropdownRef.current && !catDropdownRef.current.contains(e.target)) {
-          setShowCategoryList(false);
-        }
-      };
-      
-      document.addEventListener('mousedown', handleClickOutside);
-      return () => {
-        document.removeEventListener('mousedown', handleClickOutside);
-      };
-    }, [showCategoryList])
-
-    const handleCategoryOptionClick = (e) => {
-      setShowFilterInput(false);
-      setCategorySelected(e.target.innerHTML);
-      setNewCategory(e.target.innerHTML);
-      setCategoryFilterEnabled(true);
-      setFilteredTodos(
-        todos.filter((todo) => { return (todo.category && todo.category.toLowerCase().includes(e.target.innerHTML.toLowerCase()))})
-      );
-    }
-
-    const handleNewCategoryOptionClick = (e) => {
-      setCreatingCategory(true);
-    }
-
-    const handleClearCategoryClick = (e) => {
-      e.stopPropagation();
-      setCategoryFilterEnabled(false);
-      setCategorySelected('');
-    }
-
-    const createCategory = (e) => {
-      if (e.key === 'Enter') {
-        setNewCategory(e.target.value);
-        setCategorySelected(e.target.value);
-        setCategoryFilterEnabled(true);
-      }
-    }
-
-    const handleCreateCategoryChange = (e) => {
-      setCreatingCategoryValue(e.target.value);
-    }
-
-    const categoryDropdownStyle = {
-      borderBottom: (showCategoryList && !lightMode && 'unset'),
-      borderBottomLeftRadius: (showCategoryList && !lightMode && 'unset'),
-      borderBottomRightRadius: (showCategoryList && !lightMode && 'unset'),
-      borderColor: showCategoryList && 'var(--main-font-color)'
-    }
-
-    const categoryDropdownOptionsStyle = {
-      borderTopLeftRadius: (showCategoryList && !lightMode && 'unset'),
-      borderTopRightRadius: (showCategoryList && !lightMode && 'unset'),
-    }
-
-    return (
-      <div ref={catDropdownRef}>
-        <div className='categoryDropdown' onClick={handleCategoryDropdownClick} style={categoryDropdownStyle}>
-          {(categorySelected && <span className='selectedCategory'>{categorySelected}</span>) || <span className='unselectedCategory' onClick={handleCategoryDropdownClick}>list</span>}
-          {categorySelected && <span className='clearCategoryBtn' onClick={handleClearCategoryClick}>x</span>}
-        </div>
-        {showCategoryList && (
-          <div className='categoryDropdownOptions' style={categoryDropdownOptionsStyle}>
-            {existingCategories.map(cat => <div className='categoryOption' onClick={handleCategoryOptionClick}>{cat}</div>)}
-            {!creatingCategory && <div className='newCategoryOption categoryOption' onClick={handleNewCategoryOptionClick}>+</div> 
-              || <div className='newCategoryInput'><input type='text' placeholder='new list' autoFocus 
-              onChange={handleCreateCategoryChange} onKeyDown={createCategory} value={creatingCategoryValue}/></div>
-            }
-          </div>
-        )}
-      </div>
-    )
-  }
-
   return (
+    <div>
     <div id="todoInput">
       <input style={{'width':'100%', 'padding':'0 10px', 'margin':'1px 0' }} 
+        id='newTodoInput'
         placeholder='add a todo...'
         value={newTodoText}
         ref={inputRef}
@@ -533,12 +712,50 @@ const TodoInput = () => {
         onChange={handleTodoInputChange} 
       />
       <div style={{'display':'flex','justifyContent':'center', 'paddingBottom':'1px', 'marginTop':'1px' }}>
-        <CategoryDropdown />
         {/* <input type='date' className='dateSelector' value={newDueDate}
           onChange={handleTodoDueDateSelectionChange} onKeyDown={handleTodoInputEnter} 
         /> */}
         <div id='inputBtn' onClick={handleTodoInputBtnClick}>+</div>
       </div>
+    </div>
+    { showOptions && showRepeatPicker && (
+      <div className="newTodoOptions">
+        <RepeatPicker
+          value={newRepeatChoice}
+          onCancel={closeRepeatPicker}
+          onSave={(choice) => { setNewRepeatChoice(choice); closeRepeatPicker(); }}
+        />
+      </div>
+    ) }
+    { showOptions && !showRepeatPicker && (
+      <div className="newTodoOptions fadeIn">
+        <span className={`todoAction${showNewDescription ? ' selected' : ''}`} onClick={toggleNewDescription}>
+          {showNewDescription ? 'hide details' : 'add details'}
+        </span>
+        <span className={`todoAction${newRepeatChoice ? ' selected' : ''}`} onClick={() => setShowRepeatPicker(true)}>
+          {newRepeatChoice ? `↻ ${describeRepeat(newRepeatChoice)}` : 'repeat'}
+        </span>
+        <span
+          className={`todoAction priorityToggle${newPriority ? ' selected on' : ''}`}
+          role="checkbox"
+          aria-checked={newPriority}
+          onClick={() => { setNewPriority(!newPriority); inputRef.current?.focus(); }}
+        >
+          priority
+        </span>
+      </div>
+    ) }
+    { showNewDescription && (
+      <textarea
+        ref={descriptionRef}
+        id="newDescriptionInput"
+        rows={2}
+        placeholder="add details..."
+        value={newDescription}
+        onChange={(e) => setNewDescription(e.target.value)}
+        onKeyDown={handleNewDescriptionKeyDown}
+      />
+    ) }
     </div>
   )
 }
@@ -621,60 +838,37 @@ const FilterInput = () => {
 }
 
 // filter overall todos by given status and search query, and sort them
-function filterAndSort(todos, filteredTodos, filterString, status, ordering, ignore_duedate=false) {
-  const statusFilteredTodos = todos.filter((todo) => todo.status === status);
-  if (!filteredTodos.length && !filterString.length)
-    return sortTodos(statusFilteredTodos, ordering, ignore_duedate) 
-  return sortTodos(filteredTodos.filter((todo) => todo.status === status), ordering, ignore_duedate);
+function filterAndSort(todos, filteredTodos, filterString, status, ordering, ignore_duedate=false, categorySelected='') {
+  // with no filter and no list chosen, show everything. a chosen list that's still empty shows nothing.
+  const source = (!filteredTodos.length && !filterString.length && !categorySelected) ? todos : filteredTodos;
+  const sorted = sortTodos(source.filter((todo) => todo.status === status), ordering, ignore_duedate);
+  // priority todos go to the top of every open list (the done list stays newest-first)
+  if (status === 'complete')
+    return sorted;
+  return [...sorted.filter((todo) => todo.priority), ...sorted.filter((todo) => !todo.priority)];
 }
 
 // main components
 const TodoList = () => {
-  const [confirmBox, setConfirmBox] = useState({ todoId: null, top: 0, left: 0 })
-
   const { todos, setTodos, ordering, 
     showFilterInput, setShowFilterInput,
     filteredTodos, setFilteredTodos,
     filterString, setFilterString,
-    setNewCategory, laterExpanded, categorySelected
+    setNewCategory, laterExpanded,
+    categorySelected, selectList
   } = useContext(TodoContext);
+  // a list you've just made has no todos yet, so it isn't in getLists until the first one is added;
+  // it sits at the front until then
+  const lists = useMemo(() => {
+    const found = getLists(todos);
+    if (categorySelected && !found.some((list) => sameList(list.name, categorySelected)))
+      return [{ name: categorySelected, open: 0, lastUpdated: Infinity, pending: true }, ...found];
+    return found;
+  }, [todos, categorySelected]);
 
-  const moreOptionsRef = useRef(null)
-
-  const openTodos = filterAndSort(todos, filteredTodos, filterString, 'incomplete', ordering);
-  const pinnedTodos = filterAndSort(todos, filteredTodos, filterString, 'snoozed', ordering);
+  const openTodos = filterAndSort(todos, filteredTodos, filterString, 'incomplete', ordering, false, categorySelected);
+  const pinnedTodos = filterAndSort(todos, filteredTodos, filterString, 'snoozed', ordering, false, categorySelected);
   const openCount = openTodos.length;
-
-  function openModeOptions(todoId, domNode) {
-    if (!domNode) return;
-    const rect = domNode.getBoundingClientRect();
-    console.log(rect)
-    const box = {
-      todoId,
-      top: rect.top + window.scrollY,
-      left: rect.right + 10 + window.scrollX,
-    }
-    if (confirmBox.todoId === box.todoId)
-      closeMoreOptions();
-    else
-      setConfirmBox(box);
-    document.addEventListener('click', hideMoreOptionsWhenClickingElsewhere)
-    document.addEventListener('keydown', hideMoreOptionsWhenClickingElsewhere)
-  }
-
-  function confirmDelete(todoId) {
-    const newTodos = todos.filter(t => t._id !== todoId);
-    setTodos(newTodos);
-    setFilteredTodos(getFilteredTodos(newTodos, categorySelected, filterString));
-    deleteTodoReq(todoId);
-    setConfirmBox({ todoId: null, top: 0, left: 0 });
-  }
-
-  function closeMoreOptions() {
-    setConfirmBox({ todoId: null, top: 0, left: 0 });
-    document.removeEventListener('click', hideMoreOptionsWhenClickingElsewhere)
-    document.removeEventListener('keydown', hideMoreOptionsWhenClickingElsewhere)
-  }
 
   function switchShowFilterInput() {
     setShowFilterInput(!showFilterInput);
@@ -690,13 +884,6 @@ const TodoList = () => {
     return ( <BaseButtonElement text="filter" type="filter" onclick={() => switchShowFilterInput()}/> )
   }
 
-  function hideMoreOptionsWhenClickingElsewhere(e) {
-    if (e.target.id == "moreOptionsButton" || e.target.classList.contains("moreOptionsButton"))
-      return
-    if (moreOptionsRef.current && !moreOptionsRef.current.contains(e.target))
-      closeMoreOptions()
-  }
-
   return (
     <div>
       <div className='onTop'>
@@ -705,6 +892,17 @@ const TodoList = () => {
         </div>
       </div>
       <div className='todoListContainer fadeIn'>
+        {/* tapping the list you're on again goes back to everything */}
+        <ListChips
+          lists={lists}
+          value={categorySelected}
+          onSelect={(name, { fromSearch } = {}) => selectList(!fromSearch && sameList(name, categorySelected) ? '' : name)}
+          onNewList={(name) => {
+            selectList(lists.find((list) => sameList(list.name, name))?.name || name);
+            // a list only exists once it has a todo, so go straight to adding the first one
+            setTimeout(() => document.getElementById('newTodoInput')?.focus(), 0);
+          }}
+        />
         <div className='todoListHeader'>
           <PanelTitle title='todo' count={openCount + pinnedTodos.length} />
           {(openTodos.length >= 0 || filterString) && <><FilterButton /><FilterInput />{openTodos.length <= 0 && pinnedTodos.length <= 0 && !showFilterInput && <span className='noTasks'>• nothing to do...</span>}</>}
@@ -714,7 +912,7 @@ const TodoList = () => {
             <div className=''> 
               <div style={{fontSize:'x-small'}}><PanelTitle title='do soon' count={pinnedTodos.length}/></div>
                 { true && pinnedTodos.length > 0 ? pinnedTodos.map((todo, index) => (
-                  <TodoRow todo={todo} showPinBtn={true} showArchiveBtn={true} key={index} isPinned={true} showMoreOptions={openModeOptions} />
+                  <TodoRow todo={todo} showPinBtn={true} showArchiveBtn={true} key={todo._id} isPinned={true} />
                 )) : <></> }
               </div>
           </div>
@@ -722,32 +920,17 @@ const TodoList = () => {
         <div className='todoGrid'>
             { openTodos.length > 0 && pinnedTodos.length > 0 && <div style={{fontSize:'x-small'}}><PanelTitle title='do later' count={openTodos.length} expanded={laterExpanded}/></div> }
             { laterExpanded || pinnedTodos.length <= 0 ? openTodos.map((todo, index) => (
-                <TodoRow todo={todo} showPinBtn={true} showArchiveBtn={true} key={index} showMoreOptions={openModeOptions} />
+                <TodoRow todo={todo} showPinBtn={true} showArchiveBtn={true} key={todo._id} />
               )) : <></> }
         </div>
       </div>
-      {confirmBox.todoId && (
-      <div ref={moreOptionsRef} className='moreOptionsModal todoListContainer fadeIn' style={{ top: confirmBox.top, left: confirmBox.left }} >
-        <div style={{ gap: '0.2rem' }}>
-          <div onClick={() => confirmDelete(confirmBox.todoId)} id="deleteButton">delete?</div>
-          <div onClick={() => {}} id="changeListButton">change list</div>
-          <div onClick={() => {}} id="repeatButton">repeat task</div>
-          <div onClick={() => {}} id="repeatButton">repeat task</div>
-          <div onClick={() => {}} id="repeatButton">repeat task</div>
-          <div onClick={() => {}} id="repeatButton">repeat task</div>
-          <div onClick={() => {}} id="repeatButton">repeat task</div>
-          <div onClick={() => {}} id="repeatButton">repeat task</div>
-          <div onClick={() => {}} id="repeatButton">repeat task</div>
-        </div>
-      </div>
-    )}
     </div>
   )
 }
 
 const DoneList = () => {
-  const { todos, filteredTodos, filterString, doneExpanded } = useContext(TodoContext);
-  const doneTodos = filterAndSort(todos, filteredTodos, filterString, 'complete', 'desc', true);
+  const { todos, filteredTodos, filterString, doneExpanded, categorySelected } = useContext(TodoContext);
+  const doneTodos = filterAndSort(todos, filteredTodos, filterString, 'complete', 'desc', true, categorySelected);
   let now = new Date();
   const todayDoneTodos = []
   doneTodos.forEach((todo, index) => {
@@ -761,10 +944,10 @@ const DoneList = () => {
       <PanelTitle title='done' count={doneTodos.length} expanded={doneExpanded}/>
       <div className="todoGrid">
         { doneExpanded && doneTodos.length > 0 ? doneTodos.map((todo, index) => (
-            <TodoRow todo={todo} showPinBtn={false} showDueDate={false} showDoneDate={true} done={true} key={index} />
+            <TodoRow todo={todo} showPinBtn={false} showDueDate={false} showDoneDate={true} done={true} key={todo._id} />
           )) : 
           <div>{todayDoneTodos.map((todo, index) => (
-            <TodoRow todo={todo} showPinBtn={false} showDueDate={false} showDoneDate={true} done={true} key={index} />
+            <TodoRow todo={todo} showPinBtn={false} showDueDate={false} showDoneDate={true} done={true} key={todo._id} />
           ))}</div> }
       </div>
     </div>
@@ -772,8 +955,8 @@ const DoneList = () => {
 }
 
 const ArchiveList = () => {
-  const { todos, ordering, filteredTodos, filterString, archivedExpanded} = useContext(TodoContext);
-  const archivedTodos = filterAndSort(todos, filteredTodos, filterString, 'archived', ordering);
+  const { todos, ordering, filteredTodos, filterString, archivedExpanded, categorySelected } = useContext(TodoContext);
+  const archivedTodos = filterAndSort(todos, filteredTodos, filterString, 'archived', ordering, false, categorySelected);
   
   return (
     <div className="todoListContainer fadeIn">
@@ -781,7 +964,7 @@ const ArchiveList = () => {
       <div className="todoGrid">
         {
           archivedExpanded && archivedTodos.length > 0 ? archivedTodos.map((todo, index) => (
-            <TodoRow todo={todo} showPinBtn={false} showArchiveBtn={false} key={index} />
+            <TodoRow todo={todo} showPinBtn={false} showArchiveBtn={false} key={todo._id} />
           )) : <div className='todoRow' style={{'padding': '0px'}}></div>
         }
       </div>
