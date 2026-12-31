@@ -8,7 +8,7 @@ const port = process.env.PORT || 3001;
 app.listen(port, () => console.log(`Server is running on port ${port}`));
 
 const cors = require('cors');
-app.use(cors());
+app.use(cors({ maxAge: 7200 }));
 
 const uri = (!process.argv.includes('--localdb') && process.env.MONGODB_URI) ? process.env.MONGODB_URI : 'mongodb://127.0.0.1:27017/habits';
 
